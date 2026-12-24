@@ -1,0 +1,10 @@
+{
+  "id": "SeedRoute",
+  "name": "Seed Route",
+  "display_name": "种子求解器",
+  "prefix": "sroute",
+  "author": ["Zeno37"],
+  "description": "读取种子，精确求解当前盲注，或者一直求解到通关。操作都在右上角的面板上，可以自动打牌，随时暂停和继续。",
+  "version": "0.11.1",
+  "main_file": "main.lua"
+}
