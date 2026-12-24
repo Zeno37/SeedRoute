@@ -221,4 +221,10 @@ python -B SeedRoute/tests/run.py SeedRoute/tests/duo_thread.lua
 
 ## 来源
 
-模组里没有游戏文件。求解用的规则在运行时从你自己安装的游戏（`Mods\lovely\dump`）和 Steamodded 里读取。`fastcalc.lua` 用来加快计分，里面一些函数是照游戏和 [Steamodded](https://github.com/Steamodded/smods)（GPL-3.0）的同名函数改写的。
+模组里没有游戏文件。求解用的规则在运行时从你自己安装的游戏（`Mods\lovely\dump`）和 Steamodded 里读取。`fastcalc.lua` 用来加快计分，里面一些函数是 2026 年照游戏和 [Steamodded](https://github.com/Steamodded/smods)（GPL-3.0）的同名函数改写的。
+
+## 许可证
+
+Copyright (C) 2026 Zeno37
+
+本模组以 [GPL-3.0](LICENSE) 许可证发布，可以自由使用、修改和转发。转发时请附上许可证；改过以后再发布的，也要用同一种许可证公开代码。
