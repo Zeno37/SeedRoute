@@ -169,6 +169,12 @@ return function(E,deps)
         local function copied(p) local c={};for i,a in ipairs(p) do c[i]=a end;return c end
         local function find(zone,key,idx)
             local l=s[zone] and s[zone].cards or {}
+            if type(idx)=='table' then -- a joker that is sold: its place in the plan and what tells it from another one of its kind
+                local at,mark=idx[1],idx[2]
+                if l[at] and l[at].config.center_key==key and O.mark(l[at])==mark then return at end
+                for i,c in ipairs(l) do if c.config.center_key==key and O.mark(c)==mark then return i end end
+                idx=at
+            end
             if idx and l[idx] and l[idx].config.center_key==key then return idx end
             for i,c in ipairs(l) do if c.config.center_key==key then return i end end
         end
@@ -223,10 +229,10 @@ return function(E,deps)
             end
             return true
         end
-        -- A joker the plan counts as used up (Ice Cream, Ramen, Seltzer) lasts longer when the blinds needed
-        -- fewer hands or discards. It is sold when its place is needed.
+        -- A joker the plan counts as used up (Ice Cream, Ramen, Seltzer, Mr. Bones) lasts longer when the blinds
+        -- needed fewer hands or discards. It is sold when its place is needed, also for the joker that a card makes.
         local function vacate(p)
-            if p.sold or p.room or not p.key or p.key:sub(1,2)~='j_' or #s.jokers.cards<s.jokers.config.card_limit then return end
+            if p.sold or p.room or not p.key or p.key:sub(1,2)~='j_' and not p.made or #s.jokers.cards<s.jokers.config.card_limit then return end
             local q,planned=at,{}
             while line[q] and line[q].note do
                 for _,z in ipairs(line[q].step.picks or {line[q].step}) do
@@ -237,6 +243,8 @@ return function(E,deps)
             end
             if not line[q] then return end -- the plan ends in this shop
             for _,c in ipairs(line[q].jokers or {}) do planned[c.config.center_key]=true end
+            planned[line[q].fed or 0],planned[line[q].raged or 0]=true,true -- what the dagger and Madness destroy
+            if (line[q].play or {}).lucha then planned.j_luchador=true end -- sold on the opening hand of the boss
             for i,c in ipairs(s.jokers.cards) do
                 if not planned[c.config.center_key] and not c.ability.eternal then return go({kind='sell',zone='jokers',index=i}) end
             end
@@ -249,6 +257,7 @@ return function(E,deps)
             if not guests then return true end
             planned={}
             for _,c in ipairs(x.jokers) do planned[c.config.center_key]=true end
+            planned[x.fed or 0],planned[x.raged or 0]=true,true -- the dagger and Madness make these places free
             for i=#s.jokers.cards,1,-1 do
                 local c=s.jokers.cards[i]
                 local k=c.config.center_key
@@ -268,9 +277,12 @@ return function(E,deps)
         end
         -- sells the jokers p.shed, the last ones of their kind
         local function shed(p)
-            for _,key in ipairs(p.shed or {}) do
+            for n,key in ipairs(p.shed or {}) do
                 local i
-                for q,c in ipairs(s.jokers.cards) do if c.config.center_key==key then i=q end end
+                local mark=p.marks and p.marks[n]
+                for q,c in ipairs(s.jokers.cards) do
+                    if c.config.center_key==key and not (i and mark and O.mark(c)~=mark and O.mark(s.jokers.cards[i])==mark) then i=q end
+                end
                 if not i or not go({kind='sell',zone='jokers',index=i}) then return false end
             end
             return true
@@ -397,7 +409,7 @@ return function(E,deps)
             j_misprint=true,j_bloodstone=true,j_space=true,j_burnt=true,j_vampire=true,j_delayed_grat=true,j_business=true,j_reserved_parking=true}
         local function follow(x,force)
             local r=x and x.play
-            if not r or r.ratio<1 or r.saved then return end
+            if not r or r.ratio<1 or r.saved and not (force and r.exact) then return end
             local counts=x.glass or x.luck or x.blue -- the planned plays decide which glass cards break, what Lucky Cards draw next, which Blue Seals stay in hand
                 or (r.cash or 0)~=0 -- they earn money
                 or s.GAME.blind.config.blind.key=='bl_ox' -- and whether the wallet is emptied
@@ -481,7 +493,14 @@ return function(E,deps)
             -- A plan that reaches the end is worth more than a saved hand: other plays would shift the counters and the
             -- random numbers that its later blinds rely on.
             local full=out.far and out.far>=win
-            if x.play and x.play.leaf then
+            local bones -- Mr. Bones: a quarter of the score is enough while he is there
+            for i,c in ipairs(s.jokers.cards) do if c.config.center_key=='j_mr_bones' and not c.debuff then bones=i end end
+            local sold
+            if x.play and x.play.leaf and x.play.saved then
+                -- the planned sale leaves him in the row
+                local i=find('jokers',x.play.leaf,x.play.leafAt)
+                sold=i and i~=bones and go({kind='sell',zone='jokers',index=i}) and s.STATE==K.SELECTING_HAND
+            elseif x.play and x.play.leaf then
                 -- Verdant Leaf: the planned line starts with the sale of a joker
                 local keep,depth=s,#path
                 local i=full and find('jokers',x.play.leaf,x.play.leafAt)
@@ -489,15 +508,18 @@ return function(E,deps)
                 s=keep;for q=#path,depth+1,-1 do path[q]=nil end
             elseif follow(x,full) then return true,1 end
             -- Verdant Leaf: no card counts until a joker is sold; strong jokers win without a sale
-            if s.GAME.blind.config.blind.key=='bl_final_leaf' and not s.GAME.blind.disabled then
+            if not sold and s.GAME.blind.config.blind.key=='bl_final_leaf' and not s.GAME.blind.disabled then
                 local keep=solve(s)
+                local enough=bones and 0.25*s.GAME.blind.chips
                 local top,pickAt=keep and keep.total
+                if enough and top and not keep.done and top>=enough then top=1e29+top end
                 for i,c in ipairs(keep and keep.done and {} or s.jokers.cards) do
                     if not c.ability.eternal then
                         local q=try(s,{kind='sell',zone='jokers',index=i})
                         if q and q.STATE==K.SELECTING_HAND then
                             local b=solve(q)
                             local v=b and (b.done and 1e30-#b.steps or b.total) or 0
+                            if enough and i~=bones and v<1e29 and v>=enough then v=1e29+v end
                             if not top or v>top then top,pickAt=v,i end
                         end
                     end
@@ -506,21 +528,25 @@ return function(E,deps)
             end
             local reach=0
             local opening=s
+            local best,at -- the best line so far and its next step: what is found after a step can be worse
             while s.STATE==K.SELECTING_HAND do
                 local b=solve(s)
                 -- our own search failed on the untouched deal: the plan may hold a clearing line
                 if s==opening and not (b and b.done) and follow(x,true) then return true,1 end
-                -- a lost blind costs some 20 s of planning: a near miss gets a much longer look first
-                if s==opening and b and not b.done and (b.total or 0)>=0.85*s.GAME.blind.chips then
+                -- a lost blind costs some 20 s of planning: a near miss gets a much longer look first, also of what Mr. Bones needs
+                local part=(b and b.total or 0)/s.GAME.blind.chips
+                if s==opening and b and not b.done and (part>=0.85 or bones and part<0.25 and part>=0.15) then
                     local c=plan(s,{feas=1500000,sims=6000})
                     if c and (c.done or (c.total or 0)>b.total) then b=c end
                 end
                 if not b then return false,reach end
+                local next=best and not b.done and (b.total or 0)<=(best.total or 0) and best.steps[at]
+                if next and aim.action(best.z,s,next,at==1) then b=best else best,at=b,1 end
                 reach=math.max(reach,(b.total or 0)/s.GAME.blind.chips)
-                local first=true
-                for _,q in ipairs(b.steps) do
-                    local a=aim.action(b.z,s,q,first);first=false
+                for q=at,#b.steps do
+                    local a=aim.action(b.z,s,b.steps[q],q==1)
                     if not a or not go(a) then return false,reach end
+                    at=q+1
                     if s.STATE~=K.SELECTING_HAND or not b.done then break end
                 end
             end
@@ -646,6 +672,14 @@ return function(E,deps)
                 end
             end
             if #list==0 then search(q,p,6) end
+            -- A blind that cannot be won any more: Mr. Bones lets the run go on with a quarter of its score.
+            for _,c in ipairs(#list==0 and q.jokers.cards or {}) do
+                if c.config.center_key=='j_mr_bones' and not c.debuff then
+                    s,path=q,copied(p)
+                    if blind({}) then list[1]={state=s,path=path} end
+                    break
+                end
+            end
             return list
         end
         -- one: a single start will do, there are several such positions already (every start costs a look of a second)
@@ -837,7 +871,7 @@ return function(E,deps)
                             line=nil;odd=odd+1;out.failed=out.failed+1 -- the forecast was wrong
                             if odd>10 then afresh() end
                         end
-                    elseif not clear(x) or not leave() or not go(aim.enter(s)) then afresh()
+                    elseif not clear(x) or not leave() or not go(aim.enter(s,x.fed,x.fedAs and function(c) return O.mark(c)==x.fedAs end)) then afresh()
                     else
                         local slot=slotOf(s)
                         local mine={}

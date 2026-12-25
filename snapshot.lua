@@ -1,4 +1,5 @@
--- Read the live tables only. Do not invoke save(), card callbacks, random() or UI functions.
+-- Read the live tables only, except for the count of the cards (see Snapshot.count). Do not invoke save(), card callbacks, random() or
+-- UI functions.
 local Snapshot={}
 local function keys(str)
     local list={}
@@ -36,8 +37,19 @@ local function resolveName(out,key,entry)
     if type(n)=='table' then n=n[1] end
     if type(n)=='string' then out[key]=n:gsub('{[^}]*}','') end
 end
--- run: for a search over many blinds
-function Snapshot.read(G,S,E,run)
+-- The game counts its cards from the start again when it is started anew, but a run that goes on keeps the numbers of its cards. The
+-- order of these numbers decides shuffles and random picks, and nobody can say when the count will pass the old ones that are still
+-- ahead: every look at the deck makes 52 cards. So the count goes on behind the highest of them, as it would have without the new
+-- start. Every card that comes from now on is younger than all that are there, for the game and for the plan.
+function Snapshot.count(G)
+    local top=G.sort_id or 0
+    local function look(l) for _,c in ipairs(l or {}) do if (c.sort_id or 0)>top then top=c.sort_id end end end
+    for _,name in ipairs(areas) do look(G[name] and G[name].cards) end
+    look(G.playing_cards)
+    G.sort_id=top
+end
+function Snapshot.read(G,S,E)
+    Snapshot.count(G)
     local m=G.GAME
     local s={game=pick(m,gameSkip,true),areas={},names={},unlocked={},discovered={},playing={},state=G.STATE,
         sort_id=G.sort_id,ID=G.ID,playing_card=G.playing_card,tagid=G.tagid,params=plain(G.GAME.starting_params,{},0),
@@ -52,10 +64,8 @@ function Snapshot.read(G,S,E,run)
     s.back=m.selected_back.effect.center.key
     s.backconfig=plain(m.selected_back.effect.config,{},0)
     s.calc=m.current_scoring_calculation and m.current_scoring_calculation.key or 'multiply'
-    -- The game counts its cards from the start again when it is started anew, but a run that goes on keeps the numbers of its cards:
-    -- two can have the same one, or will have. Here each card has its own, in the same order (bootstrap.lua sorts them as the game does).
-    -- Nobody can say when the count gets to the old numbers that are still ahead (every look at the deck makes 52 cards): a search over
-    -- many blinds takes it that it never does, like the forecast (young in oracle.lua).
+    -- After a new start of the game two cards of a run can have the same number. Here each card has its own, in the same order
+    -- (bootstrap.lua sorts them as the game does).
     local number,taken,newest={},{},G.sort_id or 0
     local pack=E and E.booster_obj or nil
     s.booster=pack and pack.key or S.OPENED_BOOSTER and S.OPENED_BOOSTER.config.center.key
@@ -67,7 +77,6 @@ function Snapshot.read(G,S,E,run)
             for i,c in ipairs(area.cards) do
                 local data=pick(c,cardKeys)
                 local n=c.sort_id or 0
-                if n>newest then s.twins,n=true,run and n+1e6 or n end
                 while taken[n] do n,s.twins=n+1/1024,true end
                 taken[n],number[c],data.sort_id=true,n,n
                 data.center=c.config.center.key

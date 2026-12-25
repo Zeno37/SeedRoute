@@ -437,7 +437,7 @@ local function start(mode)
         if view.has('loyal') and view.loyal then goal.charge={level=view.level,price=view.price.charge} end
         for i,j in ipairs(view.jokers()) do if j.on then goal.sell[#goal.sell+1]=i end end
     end
-    local snap=snapshot.read(G,SMODS,_G,mode~='blind')
+    local snap=snapshot.read(G,SMODS,_G)
     local files=module('sources')(function(p)
         return nfs.read(SMODS.MODS_DIR..'/lovely/dump/'..p)
     end,function(p) return nfs.read(SMODS.path..p) end)
@@ -494,14 +494,22 @@ local function keep(t)
         while #saves>13 and not (t.STATE==k.SELECTING_HAND and saves[1].data.GAME.round==t.GAME.round) do table.remove(saves,1) end
     end
 end
+-- Has the game saved too early? Flash Card grows only after the new page of the shop has been saved. Crimson Heart: saved before the
+-- joker that has just been switched off or on has changed the size of the hand and the discards.
+local function early(t)
+    if G.STATE==G.STATES.SELECTING_HAND then return G.GAME.blind.name=='Crimson Heart' and not G.GAME.blind.disabled end
+    local row=G.STATE==G.STATES.SHOP and t.cardAreas and t.cardAreas.jokers and t.cardAreas.jokers.cards or {}
+    for i,c in ipairs(G.jokers.cards) do
+        if c.config.center_key=='j_flash' and row[i] and row[i].ability and row[i].ability.mult~=c.ability.mult then return true end
+    end
+end
 local function remember()
     if loaded then keep(loaded);loaded=nil end
     local t=G.culled_table
     if t and t~=seen then seen=t;keep(t) end
     local top=saves[#saves]
     if top and not top.now and resting() then
-        if G.STATE==G.STATES.SELECTING_HAND and G.GAME.blind.name=='Crimson Heart' and not G.GAME.blind.disabled then
-            -- Saved before the joker that has just been switched off or on has changed the size of the hand and the discards.
+        if early(top.data) then
             save_run()
             top.data=G.culled_table
             seen=top.data

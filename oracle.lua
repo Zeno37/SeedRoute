@@ -36,7 +36,7 @@ return function(E,F,X,S,opt)
     -- The other settings of a repeated pass are drawn from these lists. They come from 5000 passes with random settings
     -- on 31 hard seeds, counted by won plans per second.
     O.RANGE={cash={0.5,0.7,1,1.5,2},pages={8,DEEP,DEEP},horizon={4,6,6,8},gamma={0.6,0.6,0.7,0.7,0.95},far={0,0.25,0.5},
-        lambda={0.2,0.7,1},shop={2,2,3,3,3},rounds={4,4,6},ripe={0,0.5,0.5}}
+        lambda={0.2,0.7,1},shop={2,2,3,3,3},rounds={4,4,6},ripe={0,0.5,0.5},edge={0.05,0.1,0.2,0.3}}
     O.WIDTHS,O.SAME={2,3,3,4,6},{1,2,3,3}
     local NEW=1e7 -- planned sort ids of cards that are not in the deck yet
     local FEAS,SIMS=20000,80
@@ -62,7 +62,7 @@ return function(E,F,X,S,opt)
     for _,k in ipairs({'j_photograph','j_hanging_chad','j_sock_and_buskin','j_dusk','j_selzer','j_hack','j_mime','j_baron',
         'j_shoot_the_moon','j_raised_fist','j_baseball','j_blueprint','j_brainstorm','j_four_fingers','j_shortcut','j_smeared',
         'j_splash','j_pareidolia','j_juggler','j_drunkard','j_troubadour','j_turtle_bean','j_burglar','j_merry_andy',
-        'j_mr_bones','j_luchador','j_riff_raff','j_cartomancer'}) do KNOWN[k]=true end
+        'j_mr_bones','j_luchador','j_riff_raff','j_cartomancer','j_invisible'}) do KNOWN[k]=true end
     local INCOME={j_golden=function(a) return a.extra end,j_rocket=function(a) return a.extra.dollars end,
         j_cloud_9=function(a,x) return a.extra*x.nines end,j_satellite=function(a,x) return a.extra*x.planets end}
     -- More jokers that earn: a guess per round for the value of a build. What they really pay is counted by the exact
@@ -70,7 +70,7 @@ return function(E,F,X,S,opt)
     local EARNS={j_business=2,j_rough_gem=2,j_mail=3,j_reserved_parking=1.5,j_faceless=2,j_delayed_grat=2,j_egg=2,j_gift=2,
         j_to_the_moon=function(c,st) return min(5,floor(max(0,st.money)/5)) end,j_chaos=2,j_astronomer=3,j_credit_card=0,j_space=0,j_burnt=0}
     -- Growth or damage the plan does not follow.
-    local AVOID={j_ceremonial=true,j_midas_mask=true,j_ticket=true,j_yorick=true,j_caino=true,j_ring_master=true,
+    local AVOID={j_midas_mask=true,j_ticket=true,j_yorick=true,j_caino=true,j_ring_master=true,
         -- these add cards to the deck, the hand or the consumables: pools and deals would leave the plan
         j_superposition=true,j_8_ball=true,j_vagabond=true,j_sixth_sense=true,j_seance=true,
         j_hallucination=true,j_certificate=true,j_marble=true,j_dna=true,j_perkeo=true,j_trading=true}
@@ -131,6 +131,7 @@ return function(E,F,X,S,opt)
             floor(100*(a.x_mult or 1)+0.5)..':'..x
         local n=COUNTED[c.config.center_key]
         if n then known=known..'t'..(a[n] or 0) end
+        if a.name=='Invisible Joker' then known=known..'v'..min(2,a.invis_rounds or 0) end
         if O.REPEATS[c.config.center_key] and not c.debuff and O.fading(a) then known=known..'~' end
         texts[c]=known
         return known
@@ -587,12 +588,12 @@ return function(E,F,X,S,opt)
             local k=c.config.center_key
             if c.proxy and not c.debuff then
                 local a,b,d=size(c,k)
-                z,H,Dn=z+a,H+b,Dn+max(0,d)
+                z,H,Dn=z+a,H+(c.late and 0 or b),Dn+max(0,d)
             elseif c.debuff and not c.proxy and c.expired then
                 local a,b,d=size(c,k)
                 z,H,Dn=z-a,H-b,Dn-max(0,d)
             end
-            if k=='j_burglar' and not c.debuff then H,Dn=H+(c.ability.extra or 3),0 end
+            if k=='j_burglar' and not c.debuff and not c.late then H,Dn=H+(c.ability.extra or 3),0 end
         end
         for _,c in ipairs(st.gone) do
             -- a card that was already switched off when the plan began has no effect to take back
@@ -679,6 +680,13 @@ return function(E,F,X,S,opt)
             if c.config.center_key=='j_swashbuckler' then own=own+(c.sell_cost or 0) end
         end end
         local worn=st.worn and #st.dv.cards~=ctx.tally.n and #st.dv.cards or nil
+        if ctx.heart or st.rolls then -- at Crimson Heart it depends on their ages which joker sits out
+            local row={}
+            for q,c in ipairs(st.jokers) do row[q]=c end
+            table.sort(row,function(x,y) return x.sort_id<y.sort_id end)
+            for q,c in ipairs(row) do row[q]=id(c) end
+            sig=table.concat(row,'|')
+        end
         local key=sig..'#'..st.lsig..'#'..(worn and 'e'..worn..',' or '')..(st.tells and 't'..told(st).tarot..',' or '')..H..','..Dn..','..z..','..(slotsOf(st)-n)..(st.rich and '$'..floor(st.money/5) or '')..(st.count and 'n'..floor(plays/3) or '')..(st.beat and 'b'..st.hands%6 or '')..(st.hoard and 'w'..goods..'-'..own or '')
         local store=ctx.store
         local known=store.memo[key]
@@ -760,6 +768,27 @@ return function(E,F,X,S,opt)
     end
     -- What the build looks like `ahead` rounds later without further shopping.
     local FADES={j_popcorn=true,j_ice_cream=true,j_gros_michel=true}
+    -- Invisible Joker: sold after two rounds it leaves a copy of another joker, and which one is known.
+    -- n: rounds from now on
+    function O.ripe(c,n) return c.config.center_key=='j_invisible' and not c.debuff and (c.ability.invis_rounds or 0)+(n or 0)>=(c.ability.extra or 2) end
+    -- the joker of this list that is copied when the one at this place is sold; w: a world to draw from
+    function O.twin(list,at,w)
+        local row={}
+        for q,c in ipairs(list) do if q~=at then row[#row+1]=c end end
+        if #row==0 then return end
+        table.sort(row,function(a,b) return a.sort_id<b.sort_id end)
+        return row[F.pick(w,'invisible',#row)]
+    end
+    -- No copy of these: the plan follows only one of them, and a copy of a joker that is switched off still changes the hand size.
+    O.ONCE={j_cartomancer=true,j_madness=true,j_ceremonial=true}
+    function O.alone(o) return O.ONCE[o.config.center_key] or o.debuff end
+    -- the list as it stands after this sale, for the choice of a build
+    function O.shade(st,list,at)
+        local o=O.twin(list,at,F.clone(st.w))
+        if not o or O.alone(o) then return end
+        table.remove(list,at)
+        list[#list+1]=setmetatable({sort_id=2e9,proxy=true,edition=o.edition and not o.edition.negative and o.edition or false},{__index=o})
+    end
     function O.sixes(list)
         local n=0
         for _,c in ipairs(list) do if c.config.center_key=='j_oops' and not c.debuff then n=n+1 end end
@@ -786,7 +815,7 @@ return function(E,F,X,S,opt)
     local function xmult(by) return function(a,n) return {x_mult=(a.x_mult or 1)+by*n} end end
     local GROWTH={j_madness=function(a,n) return {x_mult=(a.x_mult or 1)+0.5*floor(n*2/3)} end,j_hologram=xmult(0.12),j_vampire=xmult(0.1),
         j_constellation=xmult(0.06),j_flash=mult(1.5),j_green_joker=mult(0.5),j_ride_the_bus=mult(0.6),j_trousers=mult(0.8),
-        j_castle=chips(6),j_runner=chips(6),j_square=chips(2),j_wee=chips(6)}
+        j_castle=chips(6),j_runner=chips(6),j_square=chips(2),j_wee=chips(6),j_ceremonial=mult(4)}
     local levelled
     local function later(st,i,j)
         local ahead=j-i
@@ -800,7 +829,7 @@ return function(E,F,X,S,opt)
         for _,c in ipairs(st.jokers) do
             local a,k=c.ability,c.config.center_key
             if not c.debuff then
-                if a.perishable and (a.perish_tally or 5)<=ahead or FADES[k] then any=true end
+                if a.perishable and (a.perish_tally or 5)<=ahead or FADES[k] or k=='j_invisible' and O.ripe(c,ahead) then any=true end
                 if n>0 and (k=='j_space' or k=='j_supernova' or k~='j_madness' and GROWTH[k]) then any,up=true,true end
             end
         end
@@ -830,6 +859,7 @@ return function(E,F,X,S,opt)
                 end
             end
         end
+        local shade
         for i,c in ipairs(list) do
             local a,k=c.ability,c.config.center_key
             if not c.debuff then
@@ -838,6 +868,7 @@ return function(E,F,X,S,opt)
                 elseif k=='j_gros_michel' then
                     if F.life(st.w,'gros_michel',odds(st,a),ahead)<=ahead then c=changed(c,{},true);c.expired=true end
                 elseif k=='j_ice_cream' then c=changed(c,{extra={chips=max(0,a.extra.chips-10*ahead),chip_mod=a.extra.chip_mod}})
+                elseif k=='j_invisible' and O.ripe(c,ahead) then shade=i
                 elseif up and k~='j_madness' and GROWTH[k] then c=changed(c,GROWTH[k](a,n))
                 elseif up and (k=='j_space' or k=='j_supernova') then
                     -- the hand that this line plays most
@@ -857,6 +888,7 @@ return function(E,F,X,S,opt)
             end
             list[i]=c
         end
+        if shade then O.shade(st,list,shade) end
         if crop>0 then
             local x={jokers={},levels=levels}
             levelled(x,O.main(st,i),crop,true);levels,lsig=x.levels,x.lsig
@@ -868,6 +900,14 @@ return function(E,F,X,S,opt)
         cache[name]=x
         return x
     end
+    -- the copy of joker o that an Invisible Joker or Ankh makes
+    function O.image(st,o,sort,ankh)
+        local e=o.edition and not o.edition.negative and o.edition or false
+        local j=setmetatable({sort_id=sort,proxy=true,expired=false,edition=e},{__index=o})
+        if o.ability.invis_rounds and not ankh then j.ability=setmetatable({invis_rounds=0},{__index=o.ability}) end
+        j.sell_cost=max(1,floor(F.price(st.w,j.config.center,e and (e.key or 'e_'..tostring(e.type)) or nil,j.ability.rental)/2))+(j.ability.extra_value or 0)
+        return j
+    end
     -- Verdant Leaf: no card counts until a joker is sold, so a build is worth
     -- what is left after the best sale.
     local function minus(st,k)
@@ -876,8 +916,14 @@ return function(E,F,X,S,opt)
         local n=all[k]
         if not n then
             local list={}
-            for q,c in ipairs(st.jokers) do if q~=k then list[#list+1]=c end end
+            local function fired(c) return c.config.center_key=='j_campfire' and not c.debuff and changed(c,{x_mult=(c.ability.x_mult or 1)+(c.ability.extra or 0.25)}) or c end
+            for q,c in ipairs(st.jokers) do if q~=k then list[#list+1]=fired(c) end end
+            -- a ripe Invisible Joker leaves its copy here as well
+            local o=O.ripe(st.jokers[k]) and #st.jokers<=slotsOf(st) and O.twin(st.jokers,k,F.clone(st.w))
+            if o then list[#list+1]=fired(O.image(st,o,2e9));list[#list].late=true end
             n=setmetatable({jokers=list,sale=st.jokers[k],sig=false,prep=false,later=false,minus=false,bare=k,crops=false,mains=false},{__index=st})
+            n.money=st.money-debt(st)+debt(n)+(st.jokers[k].sell_cost or 0) -- a sold Credit Card takes its credit along
+            if st.jokers[k].edition and st.jokers[k].edition.negative then n.dJ=st.dJ-1 end
             all[k]=n
         end
         return n
@@ -1144,6 +1190,7 @@ return function(E,F,X,S,opt)
     local function aftermath(r,z,x)
         if not z then return end
         r.cash=z.dollars-x.dollars -- Lucky Cards, seals, The Tooth
+        if x.ox then r.purse=z.dollars end -- all there is once The Ox has emptied the wallet
         if (z.blue or 0)>0 then
             local n=1
             for q=1,x.nj do
@@ -1179,13 +1226,13 @@ return function(E,F,X,S,opt)
         return r
     end
     local playout
-    playout=function(st,i)
+    playout=function(st,i,stays) -- stays: the place of a joker that is not to be sold at Verdant Leaf
         if meet(st,i).key=='bl_final_leaf' and not st.bare and not st.quiet then
             local lost=prepare(st).play['!'..title(st,i)] -- from O.learn
             if lost then return lost end
             local ways={{st=dim(st),v=strength(dim(st),i,i)}}
             for k,c in ipairs(st.jokers) do
-                if not c.ability.eternal then ways[#ways+1]={st=minus(st,k),v=strength(minus(st,k),i,i),k=k,key=c.config.center_key} end
+                if k~=stays and not c.ability.eternal then ways[#ways+1]={st=minus(st,k),v=strength(minus(st,k),i,i),k=k,key=c.config.center_key} end
             end
             table.sort(ways,function(x,y) return x.v>y.v end)
             local best
@@ -1340,6 +1387,38 @@ return function(E,F,X,S,opt)
         end
         return bones,mask
     end
+    -- What a build reaches at blind j with Mr. Bones awake and in the row until the last hand is over: Crimson Heart may switch him
+    -- off for that hand, and at Verdant Leaf another joker has to be sold.
+    function O.guarded(st,i,j,r,bones)
+        local key=not st.quiet and meet(st,j).key
+        if key=='bl_final_heart' then
+            -- the same draws as in heart() of aim.lua: food that is eaten up is not drawn any more, equal numbers stay equal
+            local row,rest,off={},{},nil
+            for _,c in ipairs(st.jokers) do if not c.debuff then
+                local k,a=c.config.center_key,c.ability
+                row[#row+1]=c
+                if k=='j_selzer' then rest[c]=a.extra elseif k=='j_ice_cream' then rest[c]=-floor(-a.extra.chips/a.extra.chip_mod) end
+            end end
+            local function age(c) return c.proxy and c.sort_id or floor(c.sort_id) end
+            local n=F.position(ctx.s,'crimson_heart')
+            for h=1,(limits(st)) do
+                local free,all={},{}
+                for _,c in ipairs(row) do if (rest[c] or 1)>0 then all[#all+1]=c;if c~=off then free[#free+1]=c end end end
+                if #free==0 then free=all end
+                table.sort(free,function(x,y) return age(x)<age(y) end)
+                off=free[floor(F.unit('crimson_heart',n+h)*#free)+1]
+                for c,v in pairs(rest) do if c~=off then rest[c]=v-1 end end
+            end
+            if off~=st.jokers[bones] then return r end
+            for _,c in ipairs(row) do if c~=off and c.config.center_key=='j_mr_bones' then return r end end -- a second one is awake
+            return 0
+        elseif key=='bl_final_leaf' and j-i<=2 and not st.bare then
+            local top=strength(dim(st),i,j)
+            for k,c in ipairs(st.jokers) do if k~=bones and not c.ability.eternal then top=max(top,strength(minus(st,k),i,j)) end end
+            return top
+        end
+        return r
+    end
     local function silenced(st,k)
         local n=st.mute
         if not n then
@@ -1364,6 +1443,23 @@ return function(E,F,X,S,opt)
     end
     -- Director's Cut rerolls the boss once in every ante.
     local function rolling(st,j) return (st.rollAt or 0)<j and not ctx.blinds[j].fixed and recast(st,j) end
+    -- What the tags that wait will bring, in dollars: a skipped blind pays only in the next shop, or when the boss is beaten.
+    O.DUE={coupon=10,d6=7,vtag=3,twins=4,['Negative Tag']=12,['Polychrome Tag']=9,['Holographic Tag']=5,['Foil Tag']=4,['Uncommon Tag']=5,['Rare Tag']=7}
+    function O.due(st,i)
+        local d,n=0,#ctx.blinds
+        if i>=n then return 0 end
+        if (st.invest or 0)>0 then
+            local j=i
+            while j<n and ctx.blinds[j].slot~='Boss' do j=j+1 end
+            if j<n then d=25*st.invest end
+        end
+        for _,k in ipairs{'coupon','d6','vtag','twins'} do
+            local x=st[k]
+            if x and x~=true and x>0 then d=d+O.DUE[k]*x end
+        end
+        for _,x in ipairs(st.w.tags or O.DUE) do d=d+(O.DUE[x] or 0) end
+        return d
+    end
     -- Standing in front of blind i with this build.
     local function value(st,i)
         local n=#ctx.blinds
@@ -1416,7 +1512,7 @@ return function(E,F,X,S,opt)
         end
         if bones then
             local best=0
-            for _,x in ipairs(far) do if x.r<1 and x.r>=0.27 then best=max(best,-x.w*worth(x.r)) end end
+            for _,x in ipairs(far) do if x.r<1 and x.r>=0.27 and O.guarded(st,i,x.j,x.r,bones)>=0.27 then best=max(best,-x.w*worth(x.r)) end end
             v=v+best
         end
         if st.w.owned.j_drivers_license then v=v+0.12*min(16,census(st.dv).driver_tally) end
@@ -1428,7 +1524,7 @@ return function(E,F,X,S,opt)
             local e=EARNS[c.config.center_key]
             if e and not c.debuff then drain=drain-(type(e)=='number' and e or e(c,st)) end
         end
-        return v+cash(st.money-0.5*(st.w.owned.j_credit_card and debt(st) or 0)-drain*min(ROUNDS,n-i+1),i-1)
+        return v+cash(st.money+O.due(st,i)-0.5*(st.w.owned.j_credit_card and debt(st) or 0)-drain*min(ROUNDS,n-i+1),i-1)
     end
     -- Pull towards jokers that a later wall asks for (see O.improve).
     -- leaving: what this shop still offers is lost.
@@ -1440,7 +1536,7 @@ return function(E,F,X,S,opt)
         for _,x in ipairs(list) do
             if now<=x.till then
                 if x.key then
-                    if st.w.owned[x.key] then v=v+x.w
+                    if st.w.owned[x.key] or x.key=='j_invisible' and st.doubled then v=v+x.w
                     else
                         local best,cost=0,0
                         for _,o in ipairs(x.at) do
@@ -1458,7 +1554,8 @@ return function(E,F,X,S,opt)
     end
     local begin
     local function rated(st,i)
-        st.base=value(st.w.owned.j_riff_raff and begin(st,i,true) or st,i)
+        local x=(st.w.owned.j_riff_raff or st.w.owned.j_ceremonial) and begin(st,i,true) or st
+        st.base=value(x,i)+O.honed(x,i)
         return st.base+pull(st,i)+(st.liked or 0)
     end
     -- O.taste: key -> extra value of every line that uses this card, voucher or tag. Only for tests/lines.lua.
@@ -1518,10 +1615,20 @@ return function(E,F,X,S,opt)
         if c.edition and c.edition.negative then st.dJ=st.dJ-1 end
         return c
     end
+    -- what tells two jokers of one kind apart when one of them is sold
+    function O.mark(c) return (c.edition and c.edition.type or '')..(c.config.center_key=='j_invisible' and min(2,c.ability.invis_rounds or 0) or '') end
     -- Campfire grows with every card that is sold
     function O.sold(st) each(st,'j_campfire',function(j) return changed(j,{x_mult=(j.ability.x_mult or 1)+(j.ability.extra or 0.25)}) end) end
-    local function drop(st,at)
+    -- A copy of joker o at the end of the row. ankh: the copy of an Invisible Joker keeps its rounds
+    function O.double(st,o,ante,ankh)
+        local j=O.image(st,o,young(1e6+F.late(st.w,ante)),ankh)
+        st.jokers[#st.jokers+1]=j
+        if j.config.center_key=='j_credit_card' and not j.debuff then st.money=st.money+(j.ability.extra or 20) end
+    end
+    local function drop(st,at,ante)
+        local o=O.ripe(st.jokers[at]) and #st.jokers<=slotsOf(st) and O.twin(st.jokers,at,st.w)
         local c=lose(st,at)
+        if o then O.double(st,o,ante or st.w.ante);st.doubled=true end
         if c.config.center_key=='j_diet_cola' and not c.debuff then st.twins=(st.twins or 0)+1 end -- its Double Tag
         O.sold(st)
         return c
@@ -1606,12 +1713,12 @@ return function(E,F,X,S,opt)
         local n=#ctx.blinds
         local q={}
         for at,o in ipairs(st.jokers) do
-            if not o.ability.eternal and not (o.edition and o.edition.negative) then
+            if not o.ability.eternal and not (o.edition and o.edition.negative) and not O.ripe(o) then
                 local list={}
                 for x,j in ipairs(st.jokers) do if x~=at then list[#list+1]=j end end
                 local c=setmetatable({jokers=list,sig=false,prep=false,later=false,weak=false,phases=false,crops=false,mains=false},{__index=st})
                 w[#w+1]=at
-                q[at]=worth(strength(c,i,i))+worth(strength(c,i,min(n,i+3)))-O.keeps(st,o,i)
+                q[at]=worth(strength(c,i,i))+worth(strength(c,i,min(n,i+3)))+O.honed(c,i)-O.keeps(st,o,i)
             end
         end
         table.sort(w,function(a,b) return q[a]>q[b] end)
@@ -1622,7 +1729,8 @@ return function(E,F,X,S,opt)
     function O.sales(st,i)
         local list={}
         for at,c in ipairs(st.jokers) do
-            if not c.ability.eternal and (c.ability.rental or c.debuff) then list[#list+1]={at} end
+            local o=O.ripe(c) and #st.jokers<=slotsOf(st) and O.twin(st.jokers,at,F.clone(st.w))
+            if not c.ability.eternal and (c.ability.rental or c.debuff or O.ripe(c)) and not (o and O.alone(o)) then list[#list+1]={at} end
         end
         if st.w.owned.j_riff_raff and O.guests(st)<2 then
             local w={}
@@ -1634,7 +1742,8 @@ return function(E,F,X,S,opt)
     end
     -- All ways to own `item` for `cost`: a free slot, or the best single swap.
     local function buyJoker(out,st,item,cost,i,note)
-        if slotsOf(st)-#st.jokers>0 or item.edition=='e_negative' then
+        local more=item.edition=='e_negative' and 1 or 0 -- it brings its own place, but not into a row that holds too many
+        if #st.jokers<slotsOf(st)+more then
             if cost<=st.money then
                 local c=copy(st)
                 c.money=c.money-cost
@@ -1654,11 +1763,11 @@ return function(E,F,X,S,opt)
                 local c=copy(st)
                 drop(c,at)
                 c.money=c.money+(o.sell_cost or 0)-cost
-                if c.money>=0 or cost==0 then
+                if #c.jokers<slotsOf(c)+more and (c.money>=0 or cost==0) then
                     add(c,item)
-                    c.sold,c.soldAt=o.config.center_key,at
+                    c.sold,c.soldAt=o.config.center_key,{at,O.mark(o)}
                     c.quick=worth(strength(c,i,i))+worth(strength(c,i,min(n,i+3)))
-                    local v=c.quick-O.keeps(st,o,i)
+                    local v=c.quick+O.honed(c,i)-O.keeps(st,o,i)
                     if not best or v>most then best,most=c,v end
                     tried=tried+1
                     if tried>=SWAPS then break end
@@ -1669,6 +1778,87 @@ return function(E,F,X,S,opt)
             best.note='sell '..best.sold:sub(3)..', '..note..label(item,cost)
             out[#out+1]=best
         end
+    end
+    -- Ceremonial Dagger destroys the joker on its right when a blind is selected and gains twice what that one sells for.
+    -- The place of the first one that works, and of a second one
+    function O.knife(st)
+        local at,twin
+        for q,c in ipairs(st.jokers) do if c.config.center_key=='j_ceremonial' and not c.debuff then
+            if at then twin=twin or q else at=q end
+        end end
+        return at,twin
+    end
+    -- Jokers that do something else before the next blind: not to be bought for the dagger.
+    O.SPOILS={j_hallucination=true,j_ring_master=true,j_astronomer=true,j_credit_card=true,j_troubadour=true,j_oops=true,j_perkeo=true,j_ceremonial=true}
+    -- the joker that waits for the dagger
+    function O.meal(st)
+        for _,c in ipairs(st.jokers) do if c.fodder then return 'f:'..c.config.center_key end end
+        return ''
+    end
+    -- any joker, bought for the dagger
+    function O.fodder(out,st,item,cost,note,i)
+        if item.eternal or O.SPOILS[item.key] or cost>st.money or #st.jokers>=slotsOf(st)+(item.edition=='e_negative' and 1 or 0) then return end
+        if cost>O.FEED*2*max(1,floor((item.worth or item.cost or 1)/2)) or not O.knife(st) or select(2,O.knife(st)) then return end
+        for _,c in ipairs(st.jokers) do if c.fodder then return end end
+        local c=copy(st)
+        c.money=c.money-cost
+        add(c,item)
+        c.jokers[#c.jokers].fodder=true
+        -- looked at as it stands when the dagger has had it
+        local x=O.slay(c,i,true)
+        if not x then return end
+        c.quick=worth(strength(x,i,i))+worth(strength(x,i,min(#ctx.blinds,i+3)))+O.honed(x,i)-O.honed(c,i)
+        c.note=note..label(item,cost)..' for the dagger'
+        out[#out+1]=c
+    end
+    O.FEED=1.6 -- dollars that one mult may cost
+    O.EDGE=0.1 -- what one mult of the dagger is worth beside the next blinds: it stays for the rest of the run
+    function O.honed(st,i)
+        local left,v=min(1,max(0,#ctx.blinds-i-2)/6),0
+        if left>0 and st.w.owned.j_ceremonial then for _,c in ipairs(st.jokers) do
+            if c.config.center_key=='j_ceremonial' and not c.debuff and not c.ability.perishable then v=v+O.EDGE*left*(c.ability.mult or 0) end
+        end end
+        return v
+    end
+    -- The state after the dagger has had its joker: one bought for it, a dead one, or one of the two whose loss costs least.
+    function O.slay(st,i,light)
+        local at,twin=O.knife(st)
+        if twin and not st.jokers[twin].ability.eternal then -- they stand side by side at the right end
+            local c=copy(st)
+            c.jokers[at]=changed(c.jokers[at],{mult=(c.jokers[at].ability.mult or 0)+2*(c.jokers[twin].sell_cost or 1)})
+            lose(c,twin)
+            c.begun=i
+            return c
+        end
+        if not at or twin or meet(st,i).key=='bl_final_heart' then return end
+        local list,seen,must={},{},nil
+        for q,c in ipairs(st.jokers) do if not c.ability.eternal and (c.fodder or c.debuff) then
+            list[#list+1]=q;seen[q]=true
+            if c.fodder and AVOID[c.config.center_key] then must=q end -- the plan does not follow what it would do in the blind
+        end end
+        if must then list={must}
+        elseif light then
+            table.sort(list,function(a,b) return (st.jokers[a].sell_cost or 1)>(st.jokers[b].sell_cost or 1) end)
+            list={list[1]}
+        else
+            local n=0
+            for _,q in ipairs(weakest(st,i)) do if q~=at and not seen[q] and n<2 then n=n+1;list[#list+1]=q end end
+        end
+        local best,top
+        for _,q in ipairs(list) do
+            local x=st.jokers[q]
+            local c=copy(st)
+            c.jokers[at]=changed(c.jokers[at],{mult=(c.jokers[at].ability.mult or 0)+2*(x.sell_cost or 1)})
+            lose(c,q)
+            c.toll=x.config.center_key=='j_troubadour' and not x.debuff or nil -- its hand is missing in this blind all the same
+            c.fed,c.fedAs,c.begun=x.config.center_key,O.mark(x),i
+            if light then return c end
+            if not (st.holds and select(3,limits(c))<(st.room or 0)) then -- or the hand becomes too small for a kept card
+                local v=value(c,i)+O.honed(c,i)
+                if not top or v>top then best,top=c,v end
+            end
+        end
+        if best and (must or top>value(st,i)+O.honed(st,i)) then return best end
     end
     local function handOf(center) return center.config and center.config.hand_type end
     -- The hand a tarot or spectral pack shows: the top of the deck as the last
@@ -1992,6 +2182,7 @@ return function(E,F,X,S,opt)
         local list={}
         if item.set=='Joker' then
             if wanted(item,n) then buyJoker(list,n,item,cost,i,note) end
+            if n.w.owned.j_ceremonial then O.fodder(list,n,item,cost,note,i) end
         elseif cost>n.money then return list
         elseif item.front then -- a playing card of a Standard Pack or of the shop
             -- A kept tarot card counts on the present deal of the next blind. A Purple Seal makes cards the plan does not know, and it does not count the pay of gold cards.
@@ -2099,15 +2290,11 @@ return function(E,F,X,S,opt)
                 local c=copy(n)
                 c.money=c.money-cost
                 local x=row[F.pick(c.w,item.key=='c_ankh' and 'ankh_choice' or 'hex',#row)]
-                if item.key=='c_ankh' and x.c.config.center_key=='j_cartomancer' then return list end -- the plan follows only one
+                if item.key=='c_ankh' and O.alone(x.c) then return list end -- the plan follows only one
                 for q=#c.jokers,1,-1 do if q~=x.q and not c.jokers[q].ability.eternal then lose(c,q);if q<x.q then x.q=x.q-1 end end end
                 if item.key=='c_hex' then c.jokers[x.q]=gilded(c,x.c,'e_polychrome')
                 else
-                    local e=x.c.edition and not x.c.edition.negative and x.c.edition or false
-                    local j=setmetatable({sort_id=young(1e6+F.late(c.w,ctx.blinds[i].ante)),proxy=true,expired=false,edition=e},{__index=x.c})
-                    j.sell_cost=max(1,floor(F.price(c.w,j.config.center,e and (e.key or 'e_'..tostring(e.type)) or nil,j.ability.rental)/2))+(j.ability.extra_value or 0)
-                    c.jokers[#c.jokers+1]=j
-                    if j.config.center_key=='j_credit_card' and not j.debuff then c.money=c.money+(j.ability.extra or 20) end
+                    O.double(c,x.c,ctx.blinds[i].ante,true)
                 end
                 c.note=note..item.key:sub(3)..' '..x.c.config.center_key:sub(3)..'($'..cost..')'
                 list[1]=c
@@ -2241,6 +2428,7 @@ return function(E,F,X,S,opt)
                 local gone
                 if at then
                     gone=drop(c,at)
+                    if #c.jokers>=slotsOf(c) then return end
                     c.money=c.money+(gone.sell_cost or 0)
                     for _,k in ipairs(n.after or NONE) do if k=='c_temperance' then
                         local sum=0
@@ -2262,7 +2450,7 @@ return function(E,F,X,S,opt)
                 add(c,made)
                 if item.key=='c_wraith' then c.money=min(debt(c),c.money) end
                 c.made=made.key
-                if gone then c.sold,c.soldAt=gone.config.center_key,at end
+                if gone then c.sold,c.soldAt=gone.config.center_key,{at,O.mark(gone)} end
                 c.note=(gone and 'sell '..c.sold:sub(3)..', ' or '')..note..item.key:sub(3)..' '..label(made,cost)
                 return c
             end
@@ -2475,15 +2663,16 @@ return function(E,F,X,S,opt)
                 end
                 for _,set in ipairs(h.open and NONE or O.sales(n,i)) do
                     local c=copy(n)
-                    local names,sum={},0
+                    local names,marks,sum={},{},0
                     for q=#set,1,-1 do
-                        local j=drop(c,set[q])
+                        local j=drop(c,set[q],ante)
                         names[#names+1],sum=j.config.center_key,sum+(j.sell_cost or 0)
+                        marks[#names]=O.mark(j)
                     end
                     c.money=c.money+sum
                     c.note='sell '..table.concat(names,', '):gsub('j_','')..'($'..sum..')'
-                    c.step={kind='sell',shed=names}
-                    c.sh=h.free and clowns(c)<clowns(n) and setmetatable({free=max(0,h.free-1)},{__index=h}) or h
+                    c.step={kind='sell',shed=names,marks=marks}
+                    c.sh=h.free and clowns(c)~=clowns(n) and setmetatable({free=max(0,h.free+clowns(c)-clowns(n))},{__index=h}) or h
                     out[#out+1]=c
                 end
                 local other=O.redraw(n,i)
@@ -2543,7 +2732,7 @@ return function(E,F,X,S,opt)
             local fresh={}
             for _,c in ipairs(out) do if not (c.holds and select(3,limits(c))<c.room) then -- or the hand has become too small for a kept card
                 c.sig=c.sig or signature(c.jokers)
-                local key=c.sig..c.lsig..c.dH..c.dD..c.dS..(c.cut and 'c' or '')..(c.rolls or '')..'/'..(c.save or '')..'$'..c.money..(c.sh.open and '+' or '')..c.dv.sig
+                local key=c.sig..c.lsig..(c.w.owned.j_ceremonial and O.meal(c) or '')..c.dH..c.dD..c.dS..(c.cut and 'c' or '')..(c.rolls or '')..'/'..(c.save or '')..'$'..c.money..(c.sh.open and '+' or '')..c.dv.sig
                 if not seen[key] then
                     seen[key]=true
                     fresh[#fresh+1]=c
@@ -2554,7 +2743,7 @@ return function(E,F,X,S,opt)
                 for _,c in ipairs(fresh) do
                     tick()
                     c.quick=c.quick or worth(strength(c,i,i))+worth(strength(c,i,min(n,i+3)))
-                    c.order=c.quick+cash(c.money,i-1)+pull(c,i)+(c.liked or 0)
+                    c.order=c.quick+O.honed(c,i)+cash(c.money+O.due(c,i),i-1)+pull(c,i)+(c.liked or 0)
                 end
                 table.sort(fresh,function(a,b) return a.order>b.order end)
                 for q=#fresh,QUICK+1,-1 do fresh[q]=nil end
@@ -2650,7 +2839,7 @@ return function(E,F,X,S,opt)
         for k,v in pairs(kinds) do total[k]=(total[k] or 0)+v end
         c.total=total
         F.played(c.w,kinds)
-        if r.cash and b.key~='bl_ox' then c.money=c.money+r.cash end
+        if r.cash and not (b.key=='bl_ox' and kinds[st.most]) then c.money=c.money+r.cash end
         local rent,income,extra=0,0,0
         local hooked=b.key=='bl_hook' -- two cards of the hand go before each play is scored
         if hooked then cards=cards+2*plays end
@@ -2667,6 +2856,10 @@ return function(E,F,X,S,opt)
         end
         local tally=tallied(c)
         local keep,away={},{}
+        local burnt,thirst -- one Mr. Bones is enough; the first Vampire of the row leaves nothing for the others
+        for _,j in ipairs(#drained>0 and (r.order or st.prep and st.prep.list) or NONE) do
+            if not thirst and j.config.center_key=='j_vampire' and not j.debuff then thirst=O.rung('jx',j.ability) end
+        end
         local gifts=0
         if c.w.owned.j_gift then for _,j in ipairs(st.jokers) do if j.config.center_key=='j_gift' and not j.debuff then gifts=gifts+(j.ability.extra or 1) end end end
         -- GAME.interest_amount holds the To the Moon that the player owned when the plan began
@@ -2687,7 +2880,8 @@ return function(E,F,X,S,opt)
             end
             local ch
             local function set(f,v) ch=ch or {};ch[f]=v end
-            local alive=not (r.saved and k=='j_mr_bones')
+            local alive=not (r.saved and k=='j_mr_bones' and not j.debuff and not burnt)
+            if not alive then burnt=true end
             if not j.debuff then
                 local f=GROWN[k]
                 local z=r.grown and r.grown[k]
@@ -2725,7 +2919,7 @@ return function(E,F,X,S,opt)
                 elseif k=='j_cavendish' then
                     if F.chance(c.w,'cavendish',odds(st,a)) then alive=false end
                 elseif k=='j_vampire' then
-                    if #drained>0 then set('x_mult',(a.x_mult or 1)+#drained*(a.extra or 0.1)) end
+                    if #drained>0 and O.rung('jx',a)==thirst then thirst=nil;set('x_mult',(a.x_mult or 1)+#drained*(a.extra or 0.1)) end
                 elseif k=='j_glass' then
                     if #broken>0 then set('x_mult',(a.x_mult or 1)+#broken*(a.extra or 0.75)) end
                 elseif k=='j_runner' then
@@ -2746,6 +2940,7 @@ return function(E,F,X,S,opt)
                 elseif k=='j_rocket' and b.slot=='Boss' then
                     set('extra',{dollars=a.extra.dollars+a.extra.increase,increase=a.extra.increase})
                 elseif k=='j_campfire' and b.slot=='Boss' then set('x_mult',1)
+                elseif k=='j_invisible' then set('invis_rounds',(a.invis_rounds or 0)+1)
                 end
             end
             local debuff
@@ -2762,6 +2957,7 @@ return function(E,F,X,S,opt)
                     if debuff then j.expired=true end
                     if up>0 then j.sell_cost=(j.sell_cost or 1)+up end
                 end
+                if j.fodder then j=changed(j,{});j.fodder=false end -- it was not eaten: a joker like any other from now on
                 keep[#keep+1]=j
             else
                 if a.rental and (k=='j_ice_cream' or k=='j_ramen' or k=='j_selzer') then rent=rent-3 end -- eaten before the rent is due
@@ -2799,7 +2995,7 @@ return function(E,F,X,S,opt)
         end
         if b.key=='bl_ox' then
             -- playing the most played hand empties the wallet
-            if kinds[st.most] then c.money=min(c.money,debt(st)) end
+            if kinds[st.most] then c.money=r.purse and debt(st)+r.purse or min(c.money,debt(st)) end
         end
         local base,owed=c.money-rent,debt(st)
         local rate=(m.interest_amount or 1)+extra
@@ -2849,9 +3045,9 @@ return function(E,F,X,S,opt)
                 grain={key=key,hand=hand,n=n}
             end
         end
-        record(c,{play=r,order=r.order or st.prep and st.prep.list,blind=i,ratio=r.ratio*(bias or 1),hands=r.hands,before=st.money,after=c.money,jokers=st.jokers,levels=st.lsig,state=st,deck=#c.dv.cards,luck=st.dv.luck,glass=st.dv.glass,holds=st.holds,shed=st.shed,early=st.early,
+        record(c,{play=r,order=r.order or st.prep and st.prep.list,blind=i,ratio=r.ratio*(bias or 1),hands=r.hands,before=st.money,after=c.money,jokers=st.jokers,levels=st.lsig,state=st,deck=#c.dv.cards,luck=st.dv.luck,glass=st.dv.glass,holds=st.holds,fed=st.fed,fedAs=st.fedAs,raged=st.raged,shed=st.shed,early=st.early,
             blue=O.blues(st.dv) or nil,grain=grain}) -- grain: planets of Blue Seals, used at the entrance of the next shop
-        c.shed,c.early=nil,nil
+        c.shed,c.early,c.fed,c.fedAs,c.raged=nil,nil,nil,nil,nil
         return c
     end
     -- The state after blind i won with r, or with a line that keeps the Blue Seal cards when that is worth more.
@@ -2871,12 +3067,14 @@ return function(E,F,X,S,opt)
     begin=function(st,i,light)
         if st.begun==i then return st end
         local at=ctx.blinds[i].slot~='Boss' and st.w.owned.j_madness and mad(st.jokers)
+        local all=st
+        if st.w.owned.j_ceremonial and not at then st=O.slay(st,i,light) or st end
         local new,used=0,nil
         if st.w.owned.j_riff_raff then
-            local room=slotsOf(st)-#st.jokers -- the joker that Madness destroys still has its place
+            local room=slotsOf(all)-#all.jokers -- the joker that Madness or a dagger destroys still has its place
             for _,j in ipairs(st.jokers) do if j.config.center_key=='j_riff_raff' and not j.debuff then new=new+min(2,max(0,room-new)) end end
             used={}
-            for k in pairs(st.w.owned) do used[k]=true end
+            for k in pairs(all.w.owned) do used[k]=true end -- the joker that is destroyed goes after they have been drawn
         end
         local card=not light and st.w.owned.j_cartomancer and #(st.holds or NONE)<ctx.pockets+(st.dP or 0) and O.has(st,'j_cartomancer')
         if not at and new==0 and not card then return st end
@@ -2887,6 +3085,7 @@ return function(E,F,X,S,opt)
             if victim then
                 local x=c.jokers[victim]
                 c.toll=x.config.center_key=='j_troubadour' and not x.debuff or nil -- its hand is missing in this blind all the same
+                c.raged=x.config.center_key
                 lose(c,victim)
                 if victim<at then at=at-1 end
             end
@@ -2950,7 +3149,12 @@ return function(E,F,X,S,opt)
                 bones=savers(st)
             end
         end
-        if bones and r.ratio>=0.28 then r=setmetatable({ratio=1,saved=r.ratio,left=0},{__index=r}) end
+        if bones and r.ratio>=0.255 and not r.fatal then
+            local key=not st.quiet and meet(st,i).key
+            local q=key=='bl_final_leaf' and playout(st,i,bones) or r
+            if key=='bl_final_heart' and O.guarded(st,i,i,1,bones)==0 then return st,r end
+            if q.ratio>=(q.exact and 0.255 or 0.28) then r=setmetatable({ratio=1,saved=q.ratio,left=0,stays=bones},{__index=q}) end
+        end
         return st,r
     end
     ---------------------------------------------------------------- skipping
@@ -3024,8 +3228,8 @@ return function(E,F,X,S,opt)
             local used={}
             c.w.ante=b.ante
             for k in pairs(c.w.owned) do used[k]=true end
-            for _=1,2*times do
-                if slotsOf(c)>#c.jokers then
+            for _=1,times do
+                for _=1,min(2,slotsOf(c)-#c.jokers) do -- both at once: the slot of a Negative one counts for the next tag only
                     local made=F.spawn(c.w,'top',1,used)
                     made.worth=made.cost
                     add(c,made)
@@ -3200,6 +3404,37 @@ return function(E,F,X,S,opt)
                 local money=st.money+BUDGET*(i+1)
                 local all={}
                 local dup={}
+                local function power(set)
+                    local c=copy(st)
+                    c.jokers={}
+                    for _,p in ipairs(set) do
+                        if p.mine then c.jokers[#c.jokers+1]=p.mine else add(c,p.item);O.ripen(c,boss-p.at) end
+                    end
+                    for q,j in ipairs(c.jokers) do if j.ability.perishable then c.jokers[q]=changed(j,{perishable=false}) end end
+                    for h,x in pairs(levels) do if x>0 then levelled(c,h,x,true) end end
+                    local v=0
+                    for _,j in ipairs(at) do v=v+worth(strength(c,1,j)) end
+                    return v
+                end
+                -- what every joker of a set adds to it, the most important one first
+                local here=ctx
+                function win.parts(row)
+                    if row.parts then return row.parts end
+                    local was=ctx
+                    ctx=here
+                    local set,l={},{}
+                    for q,k in ipairs(row) do set[q]=byKey[k] end
+                    local v=power(set)
+                    for q,o in ipairs(set) do
+                        local rest={}
+                        for z,p in ipairs(set) do if z~=q then rest[#rest+1]=p end end
+                        l[q]={key=o.key,gain=v-power(rest),mine=o.mine and true or nil}
+                    end
+                    ctx=was
+                    table.sort(l,function(a,b) return a.gain>b.gain end)
+                    row.parts=l
+                    return l
+                end
                 local function try(set,o)
                     for _,p in ipairs(set) do if p==o then return end end
                     local new,keys,cost={},{},0
@@ -3216,16 +3451,7 @@ return function(E,F,X,S,opt)
                     for _,p in ipairs(new) do if not p.mine then row[#row+1]=p end end
                     table.sort(row,function(a,b) return a.at<b.at end)
                     for _,p in ipairs(row) do sum=sum+p.cost;if sum>O.earned(st,p.at-base) then return end end
-                    local c=copy(st)
-                    c.jokers={}
-                    for _,p in ipairs(new) do
-                        if p.mine then c.jokers[#c.jokers+1]=p.mine else add(c,p.item);O.ripen(c,boss-p.at) end
-                    end
-                    for q,j in ipairs(c.jokers) do if j.ability.perishable then c.jokers[q]=changed(j,{perishable=false}) end end
-                    for h,x in pairs(levels) do if x>0 then levelled(c,h,x,true) end end
-                    local v=0
-                    for _,j in ipairs(at) do v=v+worth(strength(c,1,j)) end
-                    local e={v=v,set=new}
+                    local e={v=power(new),set=new}
                     all[#all+1]=e
                     return e
                 end
@@ -3271,6 +3497,7 @@ return function(E,F,X,S,opt)
         HORIZON,GAMMA,FAR,CASH=x.horizon or HORIZON,x.gamma or GAMMA,x.far or FAR,x.cash or CASH
         PAGES,WIDTH,DEPTH,LAMBDA=x.pages or PAGES,x.shop or WIDTH,x.depth or DEPTH,x.lambda or LAMBDA
         ROUNDS,RIPE=x.rounds or ROUNDS,x.ripe or RIPE
+        O.EDGE=x.edge or O.EDGE
     end
     O.bias={} -- absolute slot -> factor learnt from the engine
     function O.forget() for k in pairs(O.bias) do O.bias[k]=nil end end
@@ -3309,6 +3536,7 @@ return function(E,F,X,S,opt)
         ctx.turn,ctx.start=turn,{money=s.GAME.dollars-(s.GAME.bankrupt_at or 0)}
         ctx.view,ctx.rolled=F.clone(w),{}
         ctx.blinds=blinds(s,F.clone(w),turn)
+        for _,b in ipairs(ctx.blinds) do if b.key=='bl_final_heart' then ctx.heart=true end end
         ctx.anaglyph=(s.GAME.selected_back or NONE).name=='Anaglyph Deck'
         do
             local l={}
@@ -3387,7 +3615,7 @@ return function(E,F,X,S,opt)
         local seen,kept={},{}
         for _,z in ipairs(list) do
             z.sig=z.sig or signature(z.jokers)
-            local key=z.sig..z.lsig..z.dH..z.dD..z.dS..z.dv.sig..(z.rolls or '')..'/'..(z.save or '')
+            local key=z.sig..z.lsig..(z.w.owned.j_ceremonial and O.meal(z) or '')..z.dH..z.dD..z.dS..z.dv.sig..(z.rolls or '')..'/'..(z.save or '')
             local c=seen[key] or 0
             if c<same then
                 seen[key]=c+1
@@ -3503,6 +3731,7 @@ return function(E,F,X,S,opt)
     -- the newest joker as it stands n blinds later
     function O.ripen(st,n)
         local c=st.jokers[#st.jokers]
+        if c and O.ripe(c,n) then return O.shade(st,st.jokers,#st.jokers) end
         local g=c and n>0 and GROWTH[c.config.center_key]
         if g and not c.debuff then st.jokers[#st.jokers]=changed(c,g(c.ability,min(18,n))) end
     end
@@ -3532,6 +3761,11 @@ return function(E,F,X,S,opt)
                 if drops then drop(c,drops) end
                 add(c,e.item)
                 O.ripen(c,W-e.at[1].at)
+                if e.key=='j_madness' then
+                    local k=0 -- it destroys a joker at every Small and Big Blind until the wall
+                    for b=max(1,e.at[1].at-ctx.first+1),j do if ctx.blinds[b].slot~='Boss' then k=k+1 end end
+                    for q=#c.jokers-1,1,-1 do if k>0 and not c.jokers[q].ability.eternal then lose(c,q);k=k-1 end end
+                end
                 local r=strength(c,j,j)
                 if e.key=='j_mr_bones' then r=r>=0.28 and max(1,r) or r
                 elseif e.key=='j_luchador' and ctx.blinds[j].slot=='Boss' then r=max(r,strength(silenced(c,#c.jokers),j,j)) end
@@ -3539,7 +3773,7 @@ return function(E,F,X,S,opt)
                 if r>best then best=r;e.drops=drops and x.jokers[drops].config.center_key or nil end
             end
             if slotsOf(x)>#x.jokers or e.item.edition=='e_negative' then try()
-            else for at,o in ipairs(x.jokers) do if not o.ability.eternal then try(at) end end end
+            else for at,o in ipairs(x.jokers) do if not o.ability.eternal and not O.ripe(o) then try(at) end end end
             e.gain=best
             if best>1.05 then kept[#kept+1]=e end
         end
@@ -3567,19 +3801,80 @@ return function(E,F,X,S,opt)
         local p=prepare(st)
         local name=title(st,i)
         if meet(st,i).key=='bl_final_leaf' and not st.bare and not st.quiet then name='!'..name end
-        p.play[name]={ratio=min(reach,0.96),one=0,hands=p.H+1,left=0,trace={}} -- 0.97 would count as won
+        p.play[name]={ratio=min(reach,0.96),one=0,hands=p.H+1,left=0,trace={},fatal=true} -- 0.97 would count as won; fatal: Mr. Bones did not help
         p.ratio.play=p.play
     end
     -- Repeated planning. Every pass keeps the planner states of all slots; the
     -- next pass starts again some shops before the wall of the best line, either
     -- pulled towards an offer that helps at this wall or with a shaken order.
+    -- Some jokers decide a run only much later: no line buys them for what they are worth in the next blinds. A theme is
+    -- such a joker, taken from the strongest sets that the seed offers: its passes have to buy it, whatever it costs.
+    O.THEME={share=0.35,from=8,plain=4,side=4,w=30,second=0.35} -- share: of the plans that look for themes at all
+    function O.theme(wins,wall,rnd,used)
+        local rows={}
+        for _,w in ipairs(wins) do if w.boss>=wall and #w.sets>0 then rows[#rows+1]=w end end
+        if #rows==0 then return end
+        for _=1,6 do
+            local win=rows[floor(rnd()*#rows)+1]
+            local set=win.sets[1+floor(min(#win.sets,40)*rnd()^2)]
+            local l,sum={},0
+            for _,x in ipairs(win.parts(set)) do
+                if x.gain>0 and not x.mine and #win.offers[x.key]>0 then
+                    x.p=x.gain^2/(1+2*(used[x.key] or 0))
+                    l[#l+1]=x;sum=sum+x.p
+                end
+            end
+            if sum>0 then
+                local out={}
+                for n=1,rnd()<O.THEME.second and #l>1 and 2 or 1 do
+                    local r=rnd()*sum
+                    for q,x in ipairs(l) do
+                        r=r-x.p
+                        if r<=0 or q==#l then
+                            out[n]={key=x.key,at=win.offers[x.key],till=win.boss,w=n==1 and O.THEME.w or O.THEME.w/2,must=true}
+                            sum=sum-x.p
+                            table.remove(l,q)
+                            break
+                        end
+                    end
+                end
+                used[out[1].key]=(used[out[1].key] or 0)+1
+                return out
+            end
+        end
+    end
+    -- The last shop from which on a line can put enough aside to pay `cost` in shop j: what it has there and all that it
+    -- has spent since. nil: never.
+    function O.purse(z,start)
+        local spent,enter,m={},{},start
+        for _,e in ipairs(O.line(z)) do
+            if e.blind then m=e.after;enter[#enter+1]={at=e.blind,money=m}
+            elseif e.shop and e.money then
+                if e.money<m then spent[e.shop]=(spent[e.shop] or 0)+m-e.money end
+                m=e.money
+                if e.step and e.step.kind=='skip' then enter[#enter+1]={at=e.shop,money=m} end
+            end
+        end
+        return function(j,cost)
+            local have=start
+            for _,x in ipairs(enter) do if x.at<j then have=x.money end end
+            for a=j,1,-1 do
+                if a<j then have=have+(spent[a] or 0) end
+                if have>=cost then return a end
+            end
+        end
+    end
+    -- does this line own the joker in some blind?
+    function O.gets(z,key)
+        for _,e in ipairs(O.line(z)) do if e.blind then for _,c in ipairs(e.jokers) do if c.config.center_key==key then return true end end end end
+    end
     function O.improve(s,o)
         o=o or {}
         local trail={}
         local roll=(o.salt or 1)*7919%2147483647
         local function rnd() roll=roll*48271%2147483647;return roll/2147483647 end
         for _=1,3 do rnd() end
-        local base={horizon=HORIZON,gamma=GAMMA,far=FAR,cash=CASH,lambda=LAMBDA,pages=PAGES,depth=DEPTH,shop=WIDTH,rounds=ROUNDS,ripe=RIPE}
+        local base={horizon=HORIZON,gamma=GAMMA,far=FAR,cash=CASH,lambda=LAMBDA,pages=PAGES,depth=DEPTH,shop=WIDTH,rounds=ROUNDS,ripe=RIPE,edge=O.EDGE}
         local function any(l) return l[floor(rnd()*#l)+1] end
         local whole -- blinds of the plain list
         local turns=O.turns(s)
@@ -3595,7 +3890,7 @@ return function(E,F,X,S,opt)
                 -- cached strengths do not depend on any of these
                 p.width,p.same=any(O.WIDTHS),any(O.SAME)
                 local q={}
-                for _,x in ipairs{'cash','pages','horizon','gamma','far','lambda','shop','rounds','ripe'} do q[x]=any(O.RANGE[x]) end
+                for _,x in ipairs{'cash','pages','horizon','gamma','far','lambda','shop','rounds','ripe','edge'} do q[x]=any(O.RANGE[x]) end
                 if deep then q.pages=DEEP end
                 O.tune(q)
             end
@@ -3639,8 +3934,32 @@ return function(E,F,X,S,opt)
         local tried,wishes={},{}
         local BACK={2,3,5,7,10,14,20}
         local k,idle=1,0
+        local main,side,since,used={trail={cur.wall}},nil,0,{} -- the line that is left while a theme is tried
+        local themes=O.THEME and rnd()<O.THEME.share and not O.taste
         while best.first and not (o.stop and o.stop()) and k<(o.tries or 100000) and idle<25 do
-            if o.each then
+            if themes and not side and k>=O.THEME.from and k-since>=O.THEME.plain and #cur.cx.blinds>=6 then
+                O.tune{pages=DEEP}
+                wins=wins or O.targets(O.start(s),s.STATE==K.SHOP and realShop(s) or nil)
+                O.tune(base)
+                since=k
+                local must=O.theme(wins,cur.cx.first-1+cur.wall,rnd,used)
+                if must then
+                    k=k+1
+                    local new=run(must,0.1+0.4*rnd(),k+(o.salt or 1)*131,nil,true,true)
+                    trail[#trail+1]=new.far
+                    O.stats.themes=(O.stats.themes or 0)+1
+                    if new.wall>best.wall or new.wall==best.wall and new.sum>best.sum then best=new end
+                    if not best.first or o.stop and o.stop() then break end
+                    if new.z and new.first and O.gets(new.z,must[1].key) then
+                        side={passes=1,left=O.THEME.side-1}
+                        main.cur,main.wishes,main.tried=cur,wishes,tried
+                        cur,wishes,tried=new,must,{}
+                    elseif new.z and new.first and (new.wall>cur.wall or new.wall==cur.wall and new.sum>cur.sum+0.005) then
+                        cur,wishes,tried=new,{},{}
+                    end
+                end
+            end
+            if o.each and not side then
                 -- the caller may know a better plan
                 local c,w=o.each(cur,wishes)
                 if c then
@@ -3670,7 +3989,7 @@ return function(E,F,X,S,opt)
             local wish={}
             if not other then for q,w in ipairs(wishes) do if w.till>=cx.first-1+at then wish[#wish+1]=w end end end
             local pick,goal
-            if not turn and not other and #cx.blinds>=6 and k>8 and rnd()<SETS then
+            if not side and not turn and not other and #cx.blinds>=6 and k>8 and rnd()<SETS then
                 O.tune{pages=DEEP}
                 wins=wins or O.targets(O.start(s),s.STATE==K.SHOP and realShop(s) or nil)
                 O.tune(base)
@@ -3692,7 +4011,7 @@ return function(E,F,X,S,opt)
                             early=min(early or 99,first)
                         end
                     end
-                    at=rnd()<0.4 and 1 or max(1,min((early or 1)-cx.first+1,wall-2))
+                    at=rnd()<0.4 and 1 or max(1,min((early or 1)-cx.first,wall-2))
                     -- in the order in which they can be paid: the first ones have the first claim on the money
                     for _,x in ipairs(wish) do
                         for _,o in ipairs(x.at) do
@@ -3710,11 +4029,17 @@ return function(E,F,X,S,opt)
                 if x then
                     local list,planets,cuts=catalogue(turn)
                     ctx=cx;ctx.cuts=cuts
-                    local now=cx.first-1+at
                     local top
+                    local purse=O.purse(cur.z,cx.start.money)
                     for _,h in ipairs(helpers(x,wall,list,planets)) do
-                        local ok=h.hand and true or false
-                        if h.at then for _,g in ipairs(h.at) do if g.at>=now then ok=true end end end
+                        -- the latest start from which this joker can be paid. What is kept in front of a blind has its shop behind it.
+                        local ok=h.hand and at or nil
+                        if h.at and h.gain>=O.GAIN then for _,g in ipairs(h.at) do
+                            local j=g.at-cx.first+1
+                            local a=j>=1 and j<=wall and purse(j,g.cost)
+                            if a and (not ok or a-1>ok) then ok=a-1 end
+                        end end
+                        h.from=ok and max(1,ok)
                         if ok and h.gain>=O.GAIN then
                             -- the strongest one, but every try without success makes room for the others
                             local v=log(min(h.gain,8))/LOG2-O.TIRED*(tried[h.key or h.hand] or 0)+0.3*rnd()
@@ -3725,16 +4050,38 @@ return function(E,F,X,S,opt)
                 if pick then
                     tried[pick.key or pick.hand]=(tried[pick.key or pick.hand] or 0)+1
                     pick.w=2*4.5^rnd()
+                    if not pick.hand then
+                        pick.w=8*4^rnd()
+                        at=rnd()<0.5 and min(at,pick.from) or max(1,pick.from-floor(3*rnd()))
+                        wish={} -- the start has moved: what the line needs from there on
+                        for _,w in ipairs(wishes) do if w.till>=cx.first-1+at then wish[#wish+1]=w end end
+                    end
                     wish[#wish+1]=pick
                 end
             end
-            if not goal then while #wish>O.WISHES do table.remove(wish,1) end end
+            if not goal then while #wish>O.WISHES do table.remove(wish,wish[1].must and #wish>1 and (wish[2].must and 3 or 2) or 1) end end
             local noise=not pick and 0.1+0.4*rnd() or rnd()<0.5 and 0.3 or nil
             local new,c=run(wish,noise,k+(o.salt or 1)*131,at>1 and cur.keep[at] and {at=at,beam=cur.keep[at],keep=cur.keep} or nil,true,pick or goal,turn)
             trail[#trail+1]=new.far
-            if new.wall>cur.wall or new.wall==cur.wall and new.sum>cur.sum+0.005 then cur=new;wishes=wish;tried={} end
+            if new.wall>cur.wall or new.wall==cur.wall and new.sum>cur.sum+0.005 then
+                cur=new;wishes=wish;tried={}
+                if pick and not pick.must then pick.w=min(pick.w,5) end
+            end
             if new.wall>best.wall or new.wall==best.wall and new.sum>best.sum then best=new end
             if O.stats.eval+O.stats.play==before then idle=idle+1 else idle=0 end
+            if side then
+                side.passes,side.left=side.passes+1,side.left-1
+                local m=main.cur
+                if cur.wall>m.wall or cur.wall==m.wall and cur.sum>m.sum then
+                    -- the theme has overtaken the plain line
+                    O.stats.taken=(O.stats.taken or 0)+1
+                    side,since=nil,k
+                elseif side.left<=0 then
+                    -- it goes on as long as it is not behind what the plain line had reached after as many passes
+                    if cur.wall>=(main.trail[min(#main.trail,side.passes)] or 0) then side.left=O.THEME.side
+                    else cur,wishes,tried=main.cur,main.wishes,main.tried;side,since=nil,k end
+                end
+            else main.trail[#main.trail+1]=cur.wall end
         end
         return best.z,best.far,best.sum,best.cx,trail
     end
@@ -3766,10 +4113,10 @@ return function(E,F,X,S,opt)
                 seen[e]=true
                 if e.blind then
                     local p=e.play
-                    local r=playout(e.state,e.blind)
+                    local r=playout(e.state,e.blind,p.stays)
                     if p.kept then r=O.saving(e.state,e.blind,r) end
                     if not r or math.abs(r.ratio-(p.saved or p.ratio))>1e-9 then return false end
-                    if p.saved then r=setmetatable({ratio=1,saved=r.ratio,left=0},{__index=r}) end
+                    if p.saved then r=setmetatable({ratio=1,saved=r.ratio,left=0,stays=p.stays},{__index=r}) end
                     if p.lucha then r=setmetatable({lucha=true},{__index=r}) end
                     e.play,e.order=r,r.order or e.state.prep and e.state.prep.list
                 end

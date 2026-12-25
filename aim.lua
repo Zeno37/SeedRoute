@@ -82,6 +82,9 @@ return function(E,hs)
         return (a.h_size or 0)+((k=='j_troubadour' or k=='j_turtle_bean') and (e.h_size or 0) or k=='j_stuntman' and -(e.h_size or 0) or 0),a.d_size or 0
     end
     A.sizes=sizes
+    -- Real cards that share a number keep the order of the row, as in the game. The cards of a plan have a fraction that tells which
+    -- of two cards from one shop is the older one.
+    local function age(c) return c.proxy and c.sort_id or floor(c.sort_id) end
     local function heart(s,jp,x)
         local cards=s.jokers.cards
         local base,cur={},nil
@@ -109,7 +112,7 @@ return function(E,hs)
                 local list,all={},{}
                 for i in ipairs(cards) do if not base[i] and not away[i] then all[#all+1]=i;if i~=prev then list[#list+1]=i end end end
                 if #list==0 then list=all end
-                table.sort(list,function(a,b) return floor(cards[a].sort_id)<floor(cards[b].sort_id) end)
+                table.sort(list,function(a,b) return age(cards[a])<age(cards[b]) end)
                 cur=list[floor(x.rng.crimson_heart[h-1]*#list)+1]
             end
             local row={}
@@ -2080,12 +2083,18 @@ return function(E,hs)
         if first and z.jp then a.jokers=z.jp end
         return a
     end
-    -- The action that starts a blind. Ceremonial Dagger destroys the joker on its right then: it goes to the right end first.
+    -- The action that starts a blind. Ceremonial Dagger destroys the joker on its right then: it goes to the right end first,
+    -- or in front of the joker it is meant to destroy (fed: its key, the last one of its kind; like: which one of two of a kind).
     -- Brainstorm first and Blueprint behind all others copy nothing: otherwise they would double Riff-raff and Cartomancer,
     -- and the plan counts those once.
     local CALLS={j_riff_raff=true,j_cartomancer=true}
-    function A.enter(s)
+    function A.enter(s,fed,like)
         local cards=s.jokers.cards
+        local prey,sure
+        for i,c in ipairs(cards) do if fed and c.config.center_key==fed and not c.ability.eternal then
+            local yes=like and like(c)
+            if yes or not sure then prey,sure=i,yes end
+        end end
         local calls,fury
         for _,c in ipairs(cards) do
             if c.pinned then return {kind='enter'} end
@@ -2097,10 +2106,11 @@ return function(E,hs)
         local first,makers,middle,last,knives={},{},{},{},{}
         for i,c in ipairs(cards) do
             local k=not c.debuff and c.config.center_key
-            local t=k=='j_ceremonial' and knives or calls and (k=='j_brainstorm' and first or fury and CALLS[k] and makers or k=='j_blueprint' and last) or fury and k=='j_burglar' and last or middle
+            local t=i==prey and {} or k=='j_ceremonial' and knives or calls and (k=='j_brainstorm' and first or fury and CALLS[k] and makers or k=='j_blueprint' and last) or fury and k=='j_burglar' and last or middle
             t[#t+1]=i
         end
         local order,moved={},false
+        knives[#knives+1]=prey
         for _,t in ipairs{first,makers,middle,last,knives} do for _,i in ipairs(t) do
             order[#order+1]=i
             if i~=#order then moved=true end

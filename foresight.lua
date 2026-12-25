@@ -434,13 +434,14 @@ return function(E)
         local out={}
         local tags=w.tags
         for i=1,count or w.size do
-            local item
+            local item,given
             for at,name in ipairs(tags) do
                 local f=FORCED_TAG[name]
                 if f then
                     table.remove(tags,at)
                     item=joker(w,ante,f[2],used,'shop',f[1])
                     item.cost,item.worth,item.free=0,item.cost,true -- it sells for half of its usual price
+                    given=true
                     break
                 end
             end
@@ -455,7 +456,7 @@ return function(E)
                     end
                 end
             end
-            item.born=born(w,ante,item.free and 0.01*i or 0)
+            item.born=given and late(w,ante) or born(w,ante) -- no draw of the stream counts the joker that a tag puts here
             out[i]=item
         end
         return out

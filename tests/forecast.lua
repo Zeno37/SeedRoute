@@ -160,4 +160,21 @@ do
     assert(steps>=60,'too few steps')
     assert(failed<=1,failed..' steps of the plans were not possible')
 end
+-- 6) the order in which cards come (random picks among jokers go by it): shops with and without tags, jokers made in between
+do
+    local all=0
+    local TAGS={'Foil Tag','Uncommon Tag','Rare Tag','Negative Tag'}
+    for k=1,60 do
+        local w=F.view(prep(newSeed(),8,'b_black'))
+        local last=0
+        local function later(item,what) all=all+1;assert(item.born>last,what..' '..item.key..': '..item.born..' after '..last);last=item.born end
+        for page=1,12 do
+            w.tags={}
+            for q=1,(k+page)%3 do w.tags[q]=TAGS[(k*7+page*5+q*3)%4+1] end
+            for _,item in ipairs(F.page(w,w.ante)) do later(item,'card of a shop') end
+            if (k+page)%4==0 then later(F.spawn(w,'jud'),'joker of Judgement') end
+        end
+    end
+    print(all..' cards are numbered in the order in which they come')
+end
 print('forecast ok')

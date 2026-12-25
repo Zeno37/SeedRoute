@@ -75,12 +75,12 @@ local function listed(l,f) local t={};for i,c in ipairs(l) do t[i]=f(c) end;tabl
 local function joker(c) return c.config.center_key..(c.edition and c.edition.type or '')..(c.debuff and '!' or '')..'='..(c.sell_cost or 0) end
 -- counters of the jokers that a blind changes
 local COUNTERS={j_green_joker=1,j_ride_the_bus=1,j_trousers=1,j_runner=1,j_square=1,j_wee=1,j_castle=1,j_ice_cream=1,j_ramen=1,j_lucky_cat=1,
-    j_obelisk=1,j_glass=1,j_selzer=1,j_popcorn=1,j_campfire=1,j_madness=1,j_vampire=1,j_hologram=1,j_steel_joker=1,j_stone=1,j_drivers_license=1,j_hit_the_road=1}
+    j_obelisk=1,j_glass=1,j_selzer=1,j_popcorn=1,j_campfire=1,j_madness=1,j_vampire=1,j_hologram=1,j_steel_joker=1,j_stone=1,j_drivers_license=1,j_hit_the_road=1,j_ceremonial=1,j_invisible=1}
 local TALLIES={j_steel_joker=true,j_stone=true,j_drivers_license=true}
 local function counter(c)
     if not COUNTERS[c.config.center_key] then return c.config.center_key end
     local a=c.ability
-    return ('%s:%.5g,%.5g,%s,%d'):format(c.config.center_key,a.mult or 0,a.x_mult or 1,tostring(type(a.extra)=='table' and (a.extra.chips or '') or a.extra),c.config.center_key=='j_steel_joker' and a.steel_tally or c.config.center_key=='j_stone' and a.stone_tally or c.config.center_key=='j_drivers_license' and a.driver_tally or 0)
+    return ('%s:%.5g,%.5g,%s,%d'):format(c.config.center_key,a.mult or 0,a.x_mult or 1,tostring(type(a.extra)=='table' and (a.extra.chips or '') or a.extra),c.config.center_key=='j_steel_joker' and a.steel_tally or c.config.center_key=='j_stone' and a.stone_tally or c.config.center_key=='j_drivers_license' and a.driver_tally or c.config.center_key=='j_invisible' and a.invis_rounds or 0)
 end
 -- all differences between the expected state c and the real state s; owing: a boss reroll is only paid when the shop is left
 -- cx: the plan, when its blinds were really played
@@ -127,7 +127,8 @@ local function compare(c,s,root,owing,blind,cx,real)
 end
 -- Enters the blind of the planned entry x and uses the kept cards.
 local function enter(h,x,cx)
-    if not h.leave() or not h.go(A.enter(h.state())) then return 'the blind cannot be entered' end
+    local function like(c) return shops.O.mark(c)==x.fedAs end
+    if not h.leave() or not h.go(A.enter(h.state(),x.fed,x.fedAs and like)) then return 'the blind cannot be entered' end
     -- the plan counts a boss without its rule after a sale of Luchador as a Big Blind: ask for the blind itself
     local boss=shops.O.meet(cx,x.state.quiet and setmetatable({quiet=false},{__index=x.state}) or x.state,x.blind).key
     if h.state().GAME.blind.config.blind.key~=boss then return 'blind '..boss..' real '..h.state().GAME.blind.config.blind.key end
