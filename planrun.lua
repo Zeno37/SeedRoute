@@ -170,9 +170,13 @@ return function(E,deps)
         local function find(zone,key,idx)
             local l=s[zone] and s[zone].cards or {}
             if type(idx)=='table' then -- a joker that is sold: its place in the plan and what tells it from another one of its kind
-                local at,mark=idx[1],idx[2]
-                if l[at] and l[at].config.center_key==key and O.mark(l[at])==mark then return at end
-                for i,c in ipairs(l) do if c.config.center_key==key and O.mark(c)==mark then return i end end
+                local at,mark,size=idx[1],idx[2],idx[3]
+                local best,far
+                for i,c in ipairs(l) do if c.config.center_key==key and O.mark(c)==mark then
+                    local d=math.abs(O.size(c)-size)+(i==at and 0 or 1e-6)
+                    if not far or d<far then best,far=i,d end
+                end end
+                if best then return best end
                 idx=at
             end
             if idx and l[idx] and l[idx].config.center_key==key then return idx end
@@ -275,14 +279,15 @@ return function(E,deps)
             end
             return i
         end
-        -- sells the jokers p.shed, the last ones of their kind
+        -- sells the jokers p.shed: of several of one kind the one that looks like it did in the plan, or the last one
         local function shed(p)
             for n,key in ipairs(p.shed or {}) do
-                local i
-                local mark=p.marks and p.marks[n]
-                for q,c in ipairs(s.jokers.cards) do
-                    if c.config.center_key==key and not (i and mark and O.mark(c)~=mark and O.mark(s.jokers.cards[i])==mark) then i=q end
-                end
+                local i,far
+                local mark,size=p.marks and p.marks[n],p.sizes and p.sizes[n]
+                for q,c in ipairs(s.jokers.cards) do if c.config.center_key==key then
+                    local d=(mark and O.mark(c)~=mark and 1e9 or 0)+(size and math.abs(O.size(c)-size) or 0)
+                    if not far or d<=far+1e-6 then i,far=q,d end
+                end end
                 if not i or not go({kind='sell',zone='jokers',index=i}) then return false end
             end
             return true
@@ -352,6 +357,9 @@ return function(E,deps)
         end
         -- The hook of a long plan from a start: sends every better plan to the other planners, takes one over at times.
         -- o.link: {id, send(item), others() -> list of the last item of every other planner}
+        local way,base -- blinds that this attempt leaves for their tags, see O.ways; the key of the way that it began with
+        local tend,core -- whether it spends spare hands on the growth of jokers (O.tend), which joker it is built around (O.core)
+        local top -- the best long plan so far, an own one or one of another planner: far, sum, core
         local function exchange(start)
             local link=o.link
             if not link then return end
@@ -365,20 +373,23 @@ return function(E,deps)
                 if cur~=sent and age>R.EVERY/3 then
                     sent=cur
                     local text=O.export(codec,cur,wishes)
-                    if text then link.send{plan=text,from=link.id,root=codec.root,born=born,wall=cur.wall,sum=cur.sum} end
+                    if text then link.send{plan=text,from=link.id,root=codec.root,base=base,way=cur.way and cur.way.key,core=cur.core,born=born,wall=cur.wall,sum=cur.sum} end
                 end
                 if age<due then return end
                 due=due+R.EVERY*math.ceil((age-due+0.001)/R.EVERY)
                 local list={}
                 -- only plans that are about as old as this one: a new start is there to find something else
                 for _,x in ipairs(link.others()) do
-                    if x.root==codec.root and math.abs(x.born-born)<2*R.EVERY then list[#list+1]=x end
+                    if x.root==codec.root and x.base==base and math.abs(x.born-born)<2*R.EVERY then list[#list+1]=x end
                 end
                 local x=R.choose({from=link.id,wall=cur.wall,sum=cur.sum},list)
                 if not x then return end
                 local ok,c,w=pcall(O.import,codec,x.plan,start.state)
                 if not ok then fault(c) return end
                 if not c then return end
+                for _,v in ipairs(x.way and start.ways or {}) do if v.key==x.way then c.way=v end end
+                if x.way and not c.way then return end
+                c.core=x.core
                 sent=c
                 out.imports=(out.imports or 0)+1
                 return c,w
@@ -390,23 +401,24 @@ return function(E,deps)
             salt=salt+1
             out.phase='plan'
             counted=out.passes-O.stats.plans
-            local ok,z,far,sum,c=pcall(O.improve,q,{width=o.width or 3,strict=true,need=0.97,salt=salt,noise=salt>1 and 0.5 or nil,
+            local ok,z,far,sum,c,_,to,with=pcall(O.improve,q,{width=o.width or 3,strict=true,need=0.97,salt=salt,noise=salt>1 and 0.5 or nil,way=way,tend=tend,core=seconds>=20 and core or nil,
                 each=each,stop=function() return clock()-t>seconds end})
             out.planTime=out.planTime+clock()-t
             out.phase,out.passes,counted='play',counted+O.stats.plans,nil
             if not ok then return fault(z) end
             out.plans=out.plans+1
-            if z then return {z=z,far=far+c.first-1,sum=sum,cx=c} end
+            if z then return {z=z,far=far+c.first-1,sum=sum,cx=c,way=to,core=with} end
         end
         local function adopt(p)
             line,at,cx,recast=p and O.line(p.z) or {},1,p and p.cx,false
             alias={}
             out.far=p and p.far
+            if p and p.way then way=p.way end
         end
         -- Jokers that count hands or discards must see the planned ones.
         local COUNTS={j_green_joker=true,j_supernova=true,j_runner=true,j_trousers=true,j_ride_the_bus=true,j_ice_cream=true,
             j_ramen=true,j_selzer=true,j_loyalty_card=true,j_square=true,j_wee=true,j_castle=true,j_obelisk=true,j_lucky_cat=true,
-            j_misprint=true,j_bloodstone=true,j_space=true,j_burnt=true,j_vampire=true,j_delayed_grat=true,j_business=true,j_reserved_parking=true}
+            j_misprint=true,j_bloodstone=true,j_space=true,j_burnt=true,j_vampire=true,j_midas_mask=true,j_delayed_grat=true,j_business=true,j_reserved_parking=true}
         local function follow(x,force)
             local r=x and x.play
             if not r or r.ratio<1 or r.saved and not (force and r.exact) then return end
@@ -777,6 +789,25 @@ return function(E,deps)
             if #starts==0 then return root.STATE==K.SELECTING_HAND and 'this blind is lost' or 'no start: '..tostring(out.error or root.STATE) end
             compare()
             local start=starts[1]
+            -- What this attempt does differently from others. Half of them let jokers grow with spare hands, a third is built
+            -- around one joker. If the last boss is Violet Vessel, some are made for another last boss: at first every third
+            -- one, after a lost attempt three of five.
+            local function choose()
+                start.ways=start.ways or O.ways(start.state)
+                local l=start.ways
+                -- three numbers from 0 to 1 that are spread evenly over planners and lives, independently of each other
+                local n=math.floor((o.salt or 0)/1000003)+5+26*out.lives
+                local a,b,c=n*0.8191725134%1,n*0.6710436067%1,n*0.5497004779%1
+                tend=b<0.5
+                core=c<0.3 and c/0.3 or nil
+                -- what has carried the best plan so far is worth more looks
+                if top and top.core and c<0.7 then core=top.core end
+                local share=out.lives>1 and 0.6 or 0.35
+                way=#l>0 and a<share and l[1+math.floor(#l*(a/share)^2)] or nil
+                base=way and way.key
+                if way then out.ways=(out.ways or 0)+1 end
+            end
+            choose()
             wind(start)
             if start.p and start.p.far>=win then adopt(start.p) end
             local first=true -- the first plan after a fresh start gets more time
@@ -789,6 +820,7 @@ return function(E,deps)
                 O.forget()
                 entries,fails,line,first,odd,useless={},{},nil,true,0,0
                 start=starts[(out.lives-1)%#starts+1]
+                choose()
                 wind(start)
             end
             -- Look again from several earlier shops; the line that gets furthest is followed.
@@ -853,6 +885,7 @@ return function(E,deps)
                     if not line then
                         local before=out.errors
                         local p=think(s,first and (o.first or 20) or (o.again or 5),first and long and exchange(start) or nil)
+                        if first and p and (not top or p.far>top.far or p.far==top.far and p.sum>top.sum) then top={far=p.far,sum=p.sum,core=p.core} end
                         first=false
                         faults=out.errors>before and faults+1 or 0
                         if faults>5 then return 'error: '..tostring(out.error) end

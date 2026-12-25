@@ -74,7 +74,7 @@ return function(E)
     plus('j_loyalty_card',function(a,q)
         local rem=(a.extra.every-1-((q.m.hands_played or 0)+(q.playedHere or 0)-(a.hands_played_at_create or 0)))%(a.extra.every+1)
         if rem==a.extra.every then return 0,0,a.extra.Xmult end end)
-    plus('j_vampire',function(a,q) return 0,0,a.x_mult+a.extra*q.enhanced end)
+    plus('j_vampire',function(a,q) return 0,0,a.x_mult+(a==q.thirst and a.extra*q.enhanced or 0) end) -- the first one leaves nothing for a second
     plus('j_obelisk',function(a,q)
         local k=q.kind;local mine=(q.total[k] or 0)+1;local reset=true
         for name,v in pairs(q.total) do if name~=k and v>=mine then reset=false;break end end
@@ -127,7 +127,7 @@ return function(E)
                 if k=='j_smeared' then q.smeared=true end
                 if k=='j_splash' then q.splash=true end
                 if k=='j_midas_mask' and hop==0 then q.midas=true end
-                if k=='j_vampire' and hop==0 then q.vampire=true end
+                if k=='j_vampire' and hop==0 then q.vampire=true;q.thirst=q.thirst or src.ability;if q.midas then q.gild=true end end -- Midas Mask in front of it feeds it with every face card
                 if k=='j_hanging_chad' then q.chad=(q.chad or 0)+src.ability.extra end
                 if k=='j_sock_and_buskin' then q.sock=(q.sock or 0)+src.ability.extra end
                 if k=='j_dusk' then q.dusk=(q.dusk or 0)+src.ability.extra end
@@ -299,7 +299,7 @@ return function(E)
         for i=1,n do if on[i] then
             local c=cs[i]
             if c.face then q.face=true end
-            if c.enh and not c.debuff then q.enhanced=q.enhanced+1 end
+            if (c.enh or q.gild and c.face) and not c.debuff then q.enhanced=q.enhanced+1 end
             local isFirst=not first
             if isFirst then first=i end
             if not c.dead then

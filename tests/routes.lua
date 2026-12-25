@@ -51,7 +51,17 @@ end
 local stats,result=run({{slot=23,route=line},{slot=23,route=line}},40)
 assert(stats.imports==1 and stats.routes==1,'the same line counts once')
 assert(result.first and stats.status=='won' and stats.siege>0,'not won: '..stats.status)
-assert(result.first.actions[1].kind=='enter' and #result.first.actions>=#actions)
+-- The route shown in the end wins on the rules, and no pack is opened only to leave everything in it.
+do
+    local go=mod('engine')(E,state,{}).step
+    local s,open,took,packs=prep(seed,8,'b_blue'),nil,0,0
+    for i,a in ipairs(result.first.actions) do
+        if a.kind=='open' then open,took,packs=i,0,packs+1 elseif a.kind=='take' then took=took+1 end
+        s=assert(go(s,a),'step '..i)
+        if open and s.STATE~=K.SMODS_BOOSTER_OPENED then assert(took>0,'a pack is opened for nothing in step '..open);open=nil end
+    end
+    assert(s.GAME.won and packs>0 and result.first.actions[1].kind=='enter')
+end
 -- lines that do not fit are left alone: a wrong step, a claim that is too high, nonsense
 local broken=line:gsub('^e','k')
 local cut=line:sub(1,400):match('^(.*) %S*$')

@@ -10,14 +10,22 @@ local G=E.G
 local tries=tonumber(os.getenv('TRIES') or 5)
 local seeds=os.getenv('SEED') and {{os.getenv('SEED'),os.getenv('DECK') or 'b_blue'}} or {{'9MO1GEOI','b_black'},{'QXTCBASR','b_blue'}}
 local compared,plans=0,0
-for _,x in ipairs(seeds) do
+for nth,x in ipairs(seeds) do
     local s=prep(x[1],8,x[2])
+    local tend=nth==2 -- the second plan lets a joker grow with spare discards
+    if tend then
+        state.mount(s,true)
+        local c=E.Card(0,0,1,1,G.P_CARDS.empty,G.P_CENTERS.j_burnt,{})
+        c:add_to_deck();G.jokers:emplace(c)
+        E.drain();E.sync()
+        s=state.capture()
+    end
     local function codec() return mod('relay'){s,G.P_CENTERS,G.P_CARDS or {},G.P_BLINDS or {},G.P_TAGS or {}} end
     local R=codec()
     assert(R.root==codec().root,'the numbers of the tables depend on something else than the start')
     local O=planner()
     local sent,last={},nil
-    O.improve(s,{width=3,strict=true,need=0.97,salt=5,noise=0.5,tries=tries,stop=function() return #sent>=2 end,each=function(cur,wishes)
+    O.improve(s,{width=3,strict=true,need=0.97,salt=5,noise=0.5,tend=tend,tries=tries,stop=function() return #sent>=2 end,each=function(cur,wishes)
         if cur==last then return end
         last=cur
         local text,why=O.export(R,cur,wishes)

@@ -1,4 +1,5 @@
--- The proven routes of a run. The one without emergency planets comes first, then the highest single hand.
+-- The proven routes of a run. The one without emergency planets comes first, then the highest single hand, then the shorter one. Every
+-- card that could still be taken when a pack is closed counts as two more steps: to take it for nothing is better.
 local function path(node,keepActions)
     local list={}
     while node and node.prev do
@@ -10,14 +11,15 @@ end
 local function better(a,b)
     if not b then return true end
     if a.risky~=b.risky then return a.risky<b.risky end
-    return a.peak>b.peak
+    if a.peak~=b.peak then return a.peak>b.peak end
+    return a.depth<b.depth
 end
 return function(root,engine)
     local result={groups={},revision=0}
     function result.consider(s,node)
         local m=s.GAME
         local id='run'
-        local candidate={id=id,cash=m.dollars+m.current_round.dollars,peak=node.peak,depth=node.depth,risky=node.risky or 0}
+        local candidate={id=id,cash=m.dollars+m.current_round.dollars,peak=node.peak,depth=node.depth+2*(node.left or 0),risky=node.risky or 0}
         if not better(candidate,result.groups[id]) then return false end
         candidate.steps=path(node)
         candidate.actions=path(node,true)

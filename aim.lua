@@ -845,6 +845,31 @@ return function(E,hs)
     -- hunt = discard before playing until that many cards of the deal have been drawn, deep = with spare hands as well.
     -- z.ice: cards that shall stay in hand to the end.
     -- Returns total,steps,st.
+    -- Burnt Joker: the hand that is thrown away first gains a level. A pair of cards that nobody needs, the least useful one, and
+    -- with it up to `cap` cards of other ranks. keep: cards that stay.
+    function A.waste(z,pos,gone,keep,cap)
+        local x,C=z.x,z.x.C
+        local jo=z.jo or junkOrder(z)
+        local mate,sel,used={},nil,{}
+        for q=1,z.N do
+            local i=jo[q]
+            local c=C[i]
+            if i<=pos and not gone[i] and not keep[i] and not c.stone then
+                if mate[c.id] then sel={mate[c.id],i};used[c.id]=true break end
+                mate[c.id]=i
+            end
+        end
+        if not sel then return end
+        for q=1,z.N do
+            local i=jo[q]
+            if #sel>=cap then break end
+            if i<=pos and not gone[i] and not keep[i] and not used[C[i].id] then
+                sel[#sel+1]=i
+                if hs.classify(x,sel,#sel)==2 then used[C[i].id]=true else sel[#sel]=nil end
+            end
+        end
+        return hs.classify(x,sel,#sel)==2 and sel or nil
+    end
     local function simulate(z,targets,opt)
         if z.x.bell then return A.ring(z,targets,opt) end
         local Z,x,C=z,z.x,z.x.C
@@ -898,6 +923,16 @@ return function(E,hs)
             for i=1,n do gone[sel[i]]=true end
             size=size-n;draw()
         end
+        if opt.toss and st.dl>0 and st.du<=0 and not drawn3 then
+            local keep=want
+            if nT==0 then
+                keep=guarded()
+                local b=bestNow(z,st,(junkList(true)))
+                if b then for i=1,b.k do keep[b.core[i]]=true end end
+            end
+            local sel=A.waste(z,pos,gone,keep,opt.lean and 2 or x.discard)
+            if sel then toss(sel,#sel) end
+        end
         while st.hl>0 and chips<need and size>0 do
             guard=guard+1;if guard>20 then break end
             local pick
@@ -942,6 +977,11 @@ return function(E,hs)
                 else
                     local from=action=='dig' and junk or junkList(true)
                     if not from[1] then for i=1,pos do if not gone[i] then from[#from+1]=i end end end -- only kept cards are left
+                    if z.bar then
+                        local l={}
+                        for _,i in ipairs(from) do if not z.bar[i] then l[#l+1]=i end end
+                        if l[1] then from=l end
+                    end
                     t=growing and growPick(z,st,from) or not (deep and action=='dig') and bestNow(z,st,from) or nil
                     if not t then
                         local pickone=from[1]
@@ -1323,7 +1363,11 @@ return function(E,hs)
         local W=min(z.N,z.nh+cap*(D+H-1),63)
         local ice=opt.ice
         z.ice=ice
-        local cards={} for i=1,W do if not (ice and ice[i]) then cards[#cards+1]=i end end
+        -- opt.bar: no face card shall score, for Ride the Bus
+        local bar
+        if opt.bar then bar={};for i=1,z.N do if x.C[i].face then bar[i]=true end end end
+        z.bar=bar
+        local cards={} for i=1,W do if not (ice and ice[i]) and not (bar and bar[i]) then cards[#cards+1]=i end end
         local nd=node(z,grown(z,H-1))
         local best={total=-1,steps={},z=z}
         local stats={feas=0,sims=0,cores=0}
@@ -1333,7 +1377,8 @@ return function(E,hs)
         if x.hook then maxS=maxS*2 end
         local policies=opt.policies or {}
         if #policies==0 then
-            policies[1]={}
+            if opt.toss then policies={{toss=true},{toss=true,lean=true}} end
+            policies[#policies+1]={}
             if z.lastdep then policies[#policies+1]={rev=true} end
             if x.rng.misprint or x.has('j_loyalty_card') then policies[#policies+1]={rev=true};policies[#policies+1]={burn=true};policies[#policies+1]={first=true} end
             if z.mystic or x.has('j_green_joker') or x.has('j_ramen') then policies[#policies+1]={first=true} end
@@ -1376,18 +1421,20 @@ return function(E,hs)
             best.done=true
             if opt.growth and best.hl>0 and not x.bell and not z.ph then
                 local T=best.targets
-                for g=1,best.hl do try(T,nil,{{grow=g},{grow=g,nodig=true}}) end
+                for g=1,best.hl do try(T,nil,opt.toss and {{grow=g,toss=true},{grow=g}} or {{grow=g},{grow=g,nodig=true}}) end
             end
             return best
         end
+        -- Burnt Joker shall bring its level
+        local function burnt() return not opt.toss or best.total>=z.need and best.st.lev[2]>z.st.lev[2] end
         -- won with at most h hands, and no more Blue Seal cards to look for
-        local function enough(h) return best.total>=z.need and best.hl>=H-h and (not opt.quota or (best.st.blue or 0)>=opt.quota and (not opt.last or KINDS[best.st.kind]==opt.last)) end
+        local function enough(h) return best.total>=z.need and best.hl>=H-h and burnt() and (not opt.quota or (best.st.blue or 0)>=opt.quota and (not opt.last or KINDS[best.st.kind]==opt.last)) end
         try({})
         if x.bell then
             maxS=maxS*4
             for r=1,maxS*0.25 do if best.total>=z.need then break end;try({},nil,{{seed=r*7919}}) end
         end
-        if best.total>=z.need and (enough(1) or opt.first or x.bell) then return polish() end
+        if best.total>=z.need and (enough(1) or opt.first and burnt() or x.bell) then return polish() end
         local snap,m={},0
         local K,AR,CC,CO,NPX,LO,HI,KD,LD,NE=B.K,B.AR,B.CC,B.CO,B.NP,B.LO,B.HI,B.KD,B.LD,B.NE
         local ne=NE

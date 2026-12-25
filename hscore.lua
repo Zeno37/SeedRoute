@@ -508,7 +508,7 @@ return function(E)
                 elseif k=='j_lucky_cat' then if own and trig then st.jx[q]=st.jx[q]+j.extra end
                 elseif k=='j_business' then if cface and roll(x,st,'business')<x.normal/2 then money=money+2 end
                 elseif k=='j_rough_gem' then if band(csuit,1)~=0 then money=money+j.extra end
-                elseif k=='j_ticket' then if strip=='gold' or not strip and c.key=='m_gold' then money=money+j.extra end
+                elseif k=='j_ticket' then if strip=='gold' or strip=='gilt' or not strip and c.key=='m_gold' then money=money+j.extra end
                 elseif k=='j_8_ball' then if cid==8 then roll(x,st,'8ball') end end
             end
         end
@@ -789,14 +789,15 @@ return function(E)
                         for i=1,ns do
                             local c=C[score[i]]
                             local cur=stripped[score[i]]
-                            if (cur=='gold' or c.enh and cur~='base') and not c.deb and not (cur and falls(x,c)) then e=e+1;stripped[score[i]]='base' end
+                            if (cur=='gold' or c.enh and not cur) and not c.deb and not (cur and falls(x,c)) then e=e+1;stripped[score[i]]='base' end
                         end
                         if e>0 then st.jx[q]=st.jx[q]+j.extra*e end
                     elseif k=='j_midas_mask' and score then
                         stripped=stripped or {}
                         for i=1,ns do
                             local c,cur=C[score[i]],stripped[score[i]]
-                            if c.face and not (cur and falls(x,c)) or cur and unveiled(x,c) then stripped[score[i]]='gold' end
+                            -- 'gilt': gold as well, but a second Vampire passes by a card that one has eaten in this play
+                            if c.face and not (cur and falls(x,c)) or cur and unveiled(x,c) then stripped[score[i]]=(cur=='base' or cur=='gilt') and 'gilt' or 'gold' end
                         end
                     elseif k=='j_dna' and score and not x.born then
                         if st.hp==0 and n==1 then
@@ -814,7 +815,7 @@ return function(E)
                     -- copies the card as it is by now, copy jokers do so as well
                     local i,cur=sel[1],stripped and stripped[sel[1]]
                     local w=(born.n or 0)+1
-                    local from=(cur=='gold' and x.born.gold or cur=='base' and x.born.base or x.born.same)[w]
+                    local from=((cur=='gold' or cur=='gilt') and x.born.gold or cur=='base' and x.born.base or x.born.same)[w]
                     if not from or from>0 and i>x.born.m then born.odd=true;from=0 end
                     born.n,born[w]=w,from+i
                     local keep={}

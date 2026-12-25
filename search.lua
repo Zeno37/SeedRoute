@@ -68,11 +68,28 @@ return function(E,state,root,names,module,progress,ctx)
             coverage=coverage,capacity=info.cleared and coverage and coverage*s.GAME.blind.chips or node.capacity,
             ref=c and c.config.center_key,
             sales=node.sales+info.sale,peak=math.max(node.peak,info.points),
+            left=(node.left or 0)+(a.kind=='pass' and s.GAME.pack_choices or 0), -- picks given away
             moves=node.moves+(a.hand and 1 or 0)+(a.jokers and 1 or 0)+(a.consumeables and 1 or 0),
             guard=verified and check.read(s,K) or nil,
             history=policy.history(s,node,child,a,info.points),planet=planet,
             risky=node.risky+(planet and not planet.wanted and 1 or 0),
             wanted=node.wanted+(planet and planet.wanted and 1 or 0)}
+        if verified then
+            local k=a.kind
+            new.card,new.joker=c and c.sort_id,c and c.ability.set=='Joker'
+            new.row,new.held={},{} -- the jokers and the consumables before this step
+            for i,j in ipairs(s.jokers.cards) do new.row[i]=j.sort_id end
+            for i,j in ipairs(s.consumeables.cards) do new.held[i]=j.sort_id end
+            new.cost=(k=='buy' or k=='instant' or k=='open' or k=='redeem') and c.cost or k=='reroll' and s.GAME.current_round.reroll_cost or 0
+            if k=='play' then new.points,new.hand=info.points,child.GAME.last_hand_played end
+            if k=='pass' then -- the planets that stay in the pack although one could still be taken
+                new.planets,new.picks={},s.GAME.pack_choices
+                for i,j in ipairs(s.pack_cards.cards) do
+                    local hand=j.ability.set=='Planet' and (j.ability.consumeable or {}).hand_type
+                    if hand then new.planets[#new.planets+1]={hand=hand,ref=j.config.center_key,action={kind='take',zone='pack_cards',index=i}} end
+                end
+            end
+        end
         if info.done then new.finish=check.read(child,K) end
         return new
     end
@@ -93,48 +110,132 @@ return function(E,state,root,names,module,progress,ctx)
         a.ordered=true -- tried: this order matters
         return a,child,info
     end
-    -- A winner is replayed from the untouched snapshot, bypassing caches.
-    -- If an emergency planet was proposed, also try omitting it. Never
-    -- reuse the original guards on a different path.
-    local function replay(tail,omit,tidy)
-        local s,node=root,first
+    -- A winner is replayed from the untouched snapshot, bypassing caches. shops: gets the state at the beginning of every shop.
+    local function chain(tail)
         local steps={}
-        local walk=tail
-        while walk.prev do steps[walk.depth]=walk;walk=walk.prev end
-        for i,a in ipairs(result.path(tail,true)) do
+        while tail.prev do steps[tail.depth]=tail;tail=tail.prev end
+        return steps
+    end
+    local function replay(tail,tidy,shops)
+        local s,node=root,first
+        local pack -- the step that opened the pack on the table
+        if shops then shops[1]={s=s,node=node} end
+        for i,old in ipairs(chain(tail)) do
             tick()
             if stopped then return end
-            if i==omit and a.kind=='take' then a={kind='pass'}
-            elseif i==omit then a=nil end
-            if a then
-                local child,info
-                if omit then
-                    local ref=a.zone and s[a.zone] and s[a.zone].cards[a.index]
-                    if a.zone and (not ref or ref.config.center_key~=steps[i].ref) then return end
-                    if a.kind=='pass' and s.STATE~=K.SMODS_BOOSTER_OPENED then return end
-                    if a.kind=='reroll' and s.GAME.current_round.reroll_cost>s.GAME.dollars-s.GAME.bankrupt_at then return end
-                    if ref and (a.kind=='buy' or a.kind=='instant' or a.kind=='open' or a.kind=='redeem')
-                        and ref.cost>0 and ref.cost>s.GAME.dollars-s.GAME.bankrupt_at then return end
-                    for _,j in ipairs(a.ids or {}) do if not s.hand.cards[j] then return end end
-                    for _,z in ipairs({'hand','jokers','consumeables'}) do
-                        if a[z] and #a[z]~=#s[z].cards then return end
+            local a=old.action
+            local child,info=simulate(s,a)
+            if not child or info.text~=old.text then
+                if not tidy then failure('回放差异',i) end
+                return
+            end
+            if tidy then a,child,info=unordered(s,a,child,info) end
+            node=extend(s,node,a,child,info,true)
+            if a.kind=='open' then pack=node.depth end
+            node.pack=pack
+            if child.STATE~=K.SMODS_BOOSTER_OPENED then pack=nil end
+            s=child
+            if shops and a.kind=='cash' then shops[#shops+1]={s=s,node=node} end
+            if info.done and s.GAME.won and s.STATE==K.ROUND_EVAL then return s,node end
+        end
+    end
+    -- What a route may do without, in its order: every purchase together with everything that is done with the cards it brings, a pack
+    -- with all that is taken from it (to open it and leave the card there would throw the money away), and rerolls (after: the
+    -- cards bought after them in this shop; they have to be gone first). gone: the numbers of the steps, lost: the cards that are
+    -- missing then. free: a planet bought with little money, a joker sold again before the next blind, or a pack opened for nothing
+    -- but these. What costs nothing stays.
+    local function needless(steps)
+        local list,runs,run={},{},nil
+        local function small(n) return n.planet and not n.planet.wanted end
+        local function add(at,gone,free)
+            local lost,here,count={},{},0
+            for i=at,#steps do
+                local n,after=steps[i],steps[i+1]
+                if n.action.kind=='next' and count>0 then free=false end
+                if n.card and lost[n.card] then gone[i]=true;count=count-1 end
+                if gone[i] and after then
+                    for _,z in ipairs({'row','held'}) do
+                        for _,id in ipairs(n[z]) do here[id]=true end
+                        for _,id in ipairs(after[z]) do if not here[id] then lost[id]=true;count=count+1 end end
                     end
-                    if not acts.legal(s,a) then return end
-                    stats.nodes=stats.nodes+1
-                    local ok
-                    ok,child,info=pcall(engine.step,s,a)
-                    if not ok or not child then return end
-                else
-                    child,info=simulate(s,a)
-                    if not child or info.text~=steps[i].text then
-                        if not tidy then failure('回放差异',i) end
-                        return
-                    end
-                    if tidy then a,child,info=unordered(s,a,child,info) end
                 end
-                node=extend(s,node,a,child,info,true)
+            end
+            list[#list+1]={at=at,gone=gone,lost=lost,free=free}
+        end
+        local i=1
+        while i<=#steps do
+            local n,at=steps[i],i
+            local kind=n.action.kind
+            if n.pack then
+                local gone,free={},true
+                while steps[i] and steps[i].pack==n.pack do
+                    local m=steps[i]
+                    local k=m.action.kind
+                    if k=='open' or k=='pass' or k=='take' then gone[i]=true end
+                    free=free and (k=='open' or k=='pass' or k=='take' and (m.joker or small(m)))
+                    i=i+1
+                end
+                if n.cost>0 then add(at,gone,free) end
+            else
+                if kind=='buy' or kind=='instant' or kind=='redeem' then
+                    if kind~='redeem' then
+                        for _,r in ipairs(runs) do r.after[#r.after+1]=i end
+                        run=nil
+                    end
+                    if n.cost>0 then add(i,{[i]=true},kind=='buy' and n.joker or kind=='instant' and small(n)) end
+                elseif kind=='reroll' then
+                    if not run then
+                        run={at=i,gone={},lost={},after={}}
+                        list[#list+1],runs[#runs+1]=run,run
+                    end
+                    run.gone[i]=true
+                elseif kind=='next' then runs,run={},nil end
+                i=i+1
+            end
+        end
+        return list
+    end
+    -- The route without these steps, on from the shop of the first of them. points: what the hands have to make at least.
+    -- instead: steps that take the place of others.
+    local function without(steps,gone,lost,shop,points,instead)
+        local s,node,made=shop.s,shop.node,{}
+        for i=node.depth+1,#steps do
+            tick()
+            if stopped then return end
+            for _,old in ipairs(gone[i] and {} or instead[i] or {steps[i]}) do
+                local a=old.action
+                local zone=a.zone and s[a.zone] and s[a.zone].cards
+                local ref=zone and zone[a.index]
+                local function changed(k,v)
+                    if a==old.action then a={};for x,y in pairs(old.action) do a[x]=y end end
+                    a[k]=v
+                end
+                if a.zone and (not ref or ref.config.center_key~=old.ref) then
+                    -- What was left out still lies in the shop or is missing in the row, so the card has another place.
+                    ref=nil
+                    for j,c in ipairs(zone or {}) do if c.config.center_key==old.ref then changed('index',j);ref=c;break end end
+                    if not ref then return end
+                end
+                if a.jokers and #a.jokers~=#s.jokers.cards then
+                    local place,order,n={},{},0
+                    for j,id in ipairs(old.row) do if not lost[id] then n=n+1;place[j]=n end end
+                    for _,j in ipairs(a.jokers) do order[#order+1]=place[j] end
+                    changed('jokers',order)
+                end
+                if a.kind=='pass' and s.STATE~=K.SMODS_BOOSTER_OPENED then return end
+                if a.kind=='reroll' and s.GAME.current_round.reroll_cost>s.GAME.dollars-s.GAME.bankrupt_at then return end
+                if ref and (a.kind=='buy' or a.kind=='instant' or a.kind=='open' or a.kind=='redeem')
+                    and ref.cost>0 and ref.cost>s.GAME.dollars-s.GAME.bankrupt_at then return end
+                for _,j in ipairs(a.ids or {}) do if not s.hand.cards[j] then return end end
+                for _,z in ipairs({'hand','jokers','consumeables'}) do if a[z] and #a[z]~=#s[z].cards then return end end
+                if not acts.legal(s,a) then return end
+                stats.nodes=stats.nodes+1
+                local ok,child,info=pcall(engine.step,s,a)
+                if not ok or not child or points and a.kind=='play' and info.points<points[i] then return end
+                if a.kind=='play' then made[i]=info.points end
+                node=extend(s,node,a,child,info)
                 s=child
-                if info.done and s.GAME.won and s.STATE==K.ROUND_EVAL then return s,node end
+                if info.done and s.GAME.won and s.STATE==K.ROUND_EVAL then return s,node,made end
             end
         end
     end
@@ -144,36 +245,80 @@ return function(E,state,root,names,module,progress,ctx)
         -- shown has passed the original rule functions step by step. After a
         -- mismatch this worker keeps the original rules for good.
         local rules=ctx.rules
-        local function checked(t,tidy)
+        local function checked(t,tidy,shops)
             if rules then rules.uninstall() end
-            local s,node=replay(t,nil,tidy)
+            local s,node=replay(t,tidy,shops)
             if rules then
                 if s or stopped or tidy then rules.install()
                 else rules,ctx.rules=nil,nil;stats.slowRules='replay' end
             end
             return s,node
         end
-        local s,node=checked(tail,true)
-        if not s and not stopped then s,node=checked(tail) end
+        local shops={}
+        local s,node=checked(tail,true,shops)
+        if not s and not stopped then shops={};s,node=checked(tail,nil,shops) end
         if not s then stats.phase='search'; return end
         -- The route is proven here. Show it before the optional replays below,
-        -- which try to drop emergency planets and each repeat the whole run.
+        -- which try to do without some purchases.
         result.consider(s,node)
         tick()
-        local proven,exact=s,node
-        local walk=node
-        while walk.prev and not stopped and node.risky>0 do
-            if walk.planet and not walk.planet.wanted then
-                local trial,n=replay(node,walk.depth)
-                if trial and n.risky<node.risky and
-                    trial.GAME.dollars+trial.GAME.current_round.dollars-n.sales>=
-                    s.GAME.dollars+s.GAME.current_round.dollars-node.sales then s,node=trial,n end
-            end
-            walk=walk.prev
+        -- The last purchase first. A free one may go when the route still wins, any other one only when no hand makes less without
+        -- it. The run must not end with less money, and the shorter route has to be the better one in the order of results.lua.
+        local proven,exact,steps=s,node,chain(node)
+        local function money(x) return x.GAME.dollars+x.GAME.current_round.dollars end
+        local out,missing,points={},{},{} -- the steps left out so far, the cards that are missing, what the hands make now
+        for i,n in ipairs(steps) do points[i]=n.points end
+        local function before(i)
+            local k=#shops
+            while shops[k].node.depth>=i do k=k-1 end
+            return shops[k]
         end
-        if rules and node~=exact and not stopped then
+        local list,instead=needless(steps),{}
+        for k=#list,1,-1 do
+            if stopped then break end
+            local c,idle=list[k],true
+            for _,i in ipairs(c.after or {}) do idle=idle and out[i] end
+            local gone,lost={},{}
+            for i in pairs(out) do gone[i]=true end
+            for i in pairs(c.gone) do gone[i]=true end
+            for i in pairs(missing) do lost[i]=true end
+            for i in pairs(c.lost) do lost[i]=true end
+            local trial,n,made
+            if idle then trial,n,made=without(steps,gone,lost,before(c.at),not c.free and points,instead) end
+            if trial and (n.risky<node.risky or n.risky==node.risky and n.peak>=node.peak) and n.depth<node.depth
+                and money(trial)>=money(s) then
+                out,missing,s,node=gone,lost,trial,n
+                for i,p in pairs(made) do points[i]=p end
+            end
+        end
+        -- A planet that can still be taken from a pack for nothing is taken when the route plays its hand later on.
+        local plays={}
+        for i=#steps,1,-1 do
+            local n=steps[i]
+            if n.hand then plays[n.hand]=(plays[n.hand] or 0)+1 end
+            if n.planets and not out[i] and not stopped then
+                local l={}
+                for _,p in ipairs(n.planets) do if plays[p.hand] then l[#l+1]=p end end
+                table.sort(l,function(a,b)
+                    if plays[a.hand]~=plays[b.hand] then return plays[a.hand]>plays[b.hand] end
+                    return a.action.index<b.action.index
+                end)
+                for j=#l,n.picks+1,-1 do l[j]=nil end
+                if l[1] then
+                    if #l<n.picks then l[#l+1]=n end
+                    instead[i]=l
+                    local trial,x,made=without(steps,out,missing,before(i),points,instead)
+                    if trial and money(trial)>=money(s) then
+                        s,node=trial,x
+                        for j,p in pairs(made) do points[j]=p end
+                    else instead[i]=nil end
+                end
+            end
+        end
+        if node~=exact and not stopped then
             s,node=checked(node)
             if not s then s,node=proven,exact end -- the published route stands
+            node.risky=math.min(node.risky,exact.risky) -- a free planet is no emergency
         end
         stats.phase='search'
         if not stopped and s then return s,node end

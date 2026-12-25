@@ -18,7 +18,7 @@ A Balatro mod that reads the seed and solves the current blind or the whole run.
 
 1. 安装 [Lovely 0.9.0](https://github.com/ethangreen-dev/lovely-injector/releases/tag/v0.9.0)：下载 `lovely-x86_64-pc-windows-msvc.zip`，把里面的 `version.dll` 放进 Balatro 的安装目录（在 Steam 里右键点游戏，选“管理”→“浏览本地文件”就能打开）。
 2. 安装 [Steamodded 26.1002.0](https://github.com/Steamodded/smods/releases/tag/26.1002.0)：下载 Source code (zip)，解压到 `%APPDATA%\Balatro\Mods`。没有 `Mods` 文件夹就新建一个。
-3. 把 [SeedRoute-0.12.0.zip](https://github.com/Zeno37/SeedRoute/releases) 也解压到 `%APPDATA%\Balatro\Mods`。
+3. 把 [SeedRoute-0.13.0.zip](https://github.com/Zeno37/SeedRoute/releases) 也解压到 `%APPDATA%\Balatro\Mods`。
 4. 完全退出游戏再启动。进入牌局以后，屏幕右上角会出现“种子求解器”。
 
 解压以后，`Mods\smods-26.1002.0` 和 `Mods\SeedRoute` 里面应该直接就是模组的文件，不要多套一层文件夹。

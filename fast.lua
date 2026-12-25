@@ -107,7 +107,7 @@ return function(E,X)
                     for _=1,t do mult=mult*Xm+Am end
                     chips=chips+c.C*t
                     if c.face then anyFace=true end
-                    if c.enh then enh=enh+1 end
+                    if c.enh or q.gild and c.face then enh=enh+1 end
                     wee=wee+c.wee*t
                 end
             end
@@ -401,15 +401,17 @@ return function(E,X)
         'j_ramen','j_campfire','j_throwback','j_hologram','j_constellation','j_lucky_cat','j_glass','j_madness','j_hit_the_road','j_yorick',
         'j_duo','j_trio','j_family','j_order','j_tribe'}) do XM[k]=true end
     function S.arrange(js)
-        local add,mul,copy={},{},{}
+        local add,mask,mul,copy={},{},{},{}
         for _,c in ipairs(js) do
             local k=c.config.center_key
             if k=='j_blueprint' then copy[#copy+1]=c
+            elseif k=='j_midas_mask' and c.edition and c.edition.polychrome then mask[#mask+1]=c -- in front of Vampire all the same: it feeds it
             elseif XM[k] or c.edition and c.edition.polychrome then mul[#mul+1]=c
             else add[#add+1]=c end
         end
         local out={}
         for _,c in ipairs(add) do out[#out+1]=c end
+        for _,c in ipairs(mask) do out[#out+1]=c end
         for i,c in ipairs(mul) do
             if i==1 then for _,b in ipairs(copy) do out[#out+1]=b end end
             out[#out+1]=c

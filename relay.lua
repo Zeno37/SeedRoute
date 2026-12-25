@@ -69,7 +69,7 @@ return function(roots)
                             put(k)
                             path[#path+1]=tostring(k)
                             -- of a blind only the verdict: how it is played can be worked out again
-                            if k=='near' then put({}) elseif k=='play' then put({ratio=x.ratio,lucha=x.lucha,saved=x.saved,kept=x.kept,stays=x.stays}) else put(x) end
+                            if k=='near' then put({}) elseif k=='play' then put({ratio=x.ratio,lucha=x.lucha,saved=x.saved,kept=x.kept,grew=x.grew,stays=x.stays}) else put(x) end
                             path[#path]=nil
                         end
                     end

@@ -91,9 +91,13 @@ local O=mod('oracle')(E,mod('foresight')(E),X,mod('fast')(E,X),{quick=quick,aim=
 for n,seed in ipairs{'KHKSCMUJ','1U1DWDIT'} do
     state.mount(prep(seed,8,'b_black'),true)
     for i=n,#G.playing_cards,7 do G.playing_cards[i]:set_seal('Blue',true,true) end
+    if n==2 then -- a joker that grows with spare discards
+        local c=E.Card(0,0,1,1,G.P_CARDS.empty,G.P_CENTERS.j_burnt,{})
+        c:add_to_deck();G.jokers:emplace(c)
+    end
     E.sync();E.drain()
     local t0=os.clock()
-    O.improve(state.capture(),{width=3,strict=true,need=0.97,salt=7*n,noise=0.5,stop=function() return os.clock()-t0>6 end})
+    O.improve(state.capture(),{width=3,strict=true,need=0.97,salt=7*n,noise=0.5,tend=n==2,stop=function() return os.clock()-t0>6 end})
     assert(not O.stats.aimError,O.stats.aimError)
 end
 print(('plans: %d builds, %d searches for lines that keep Blue Seal cards'):format(O.stats.eval,O.stats.save or 0))

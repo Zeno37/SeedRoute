@@ -7,6 +7,7 @@
 -- Half of the plans are made in two parts: the second pass goes on from a state that the first one kept (WHOLE=1: none).
 -- env SECS: seconds, SALT: other seeds, ONLY: one seed, SHOW: how many differences of a kind are printed, KIND: shops or fights
 --     HAVE: jokers that the player owns from the start, for example HAVE=j_riff_raff,j_cartomancer
+--     WAYS=1: only runs whose last boss can be exchanged by leaving blinds for their tags (O.ways), planned that way
 --     LIKE: cards, vouchers and tags that the plans shall use when they can, for example LIKE=c_sigil,v_hone,tag_orbital,card
 --           card: playing cards, blue: playing cards with a Blue Seal
 local E,state,prep,mod=dofile('SeedRoute/tests/common.lua')
@@ -156,9 +157,14 @@ local function duel(h,x,cx)
     if not h.follow(x,true) then return 'the planned hands do not win: '..b.config.blind.key end
     local chips=h.state().GAME.chips
     if math.abs(chips/(r.ratio*b.chips)-1)>1e-6 then
-        local held={}
-        for i,c in ipairs(h.state().jokers.cards) do held[i]=joker(c) end
-        return ('points at %s: %.6g real %.6g, %d hands%s, jokers %s'):format(b.config.blind.key,r.ratio*b.chips,chips,h.state().GAME.current_round.hands_played,r.exact and ' exact' or '',table.concat(held,' '))
+        -- Bull and Bootstraps see the money of gold cards, which the plan does not count on
+        local held,rich,gold={},false,false
+        for i,c in ipairs(h.state().jokers.cards) do
+            held[i]=joker(c)
+            rich=rich or c.config.center_key=='j_bull' or c.config.center_key=='j_bootstraps'
+        end
+        for _,c in ipairs(h.state().playing_cards) do gold=gold or c.config.center_key=='m_gold' end
+        if not (rich and gold and chips>r.ratio*b.chips) then return ('points at %s: %.6g real %.6g, %d hands%s, jokers %s'):format(b.config.blind.key,r.ratio*b.chips,chips,h.state().GAME.current_round.hands_played,r.exact and ' exact' or '',table.concat(held,' ')) end
     end
     if not h.go({kind='cash'}) then return 'no cash out' end
     if x.blind==#cx.blinds then return nil,true end -- the run is won: the plan does not count what Blue Seals make now
@@ -185,11 +191,14 @@ local function fight(h,x,cx)
         -- glass cards that break in the planned hands
         for _,q in ipairs(c.dv.cards) do left[h.real(q.sort_id)]=true end
         for i=#G.playing_cards,1,-1 do if not left[G.playing_cards[i].sort_id] then G.playing_cards[i]:remove() end end
-        -- enhancements that Vampire takes from the cards of the planned hands
-        if c.w.owned.j_vampire then
-            local bare={}
-            for _,q in ipairs(c.dv.cards) do if q.config.center_key=='c_base' then bare[h.real(q.sort_id)]=true end end
-            for _,q in ipairs(G.playing_cards) do if bare[q.sort_id] and q.config.center_key~='c_base' then q:set_ability(G.P_CENTERS.c_base) end end
+        -- enhancements that Vampire takes from the cards of the planned hands, and the gold that Midas Mask puts on them
+        if c.w.owned.j_vampire or c.w.owned.j_midas_mask then
+            local key={}
+            for _,q in ipairs(c.dv.cards) do key[h.real(q.sort_id)]=q.config.center_key end
+            for _,q in ipairs(G.playing_cards) do
+                local k=key[q.sort_id]
+                if k and k~=q.config.center_key then q:set_ability(G.P_CENTERS[k]) end
+            end
         end
         -- the forced hand has kept other cards with a Blue Seal than the planned hands
         for i=#G.consumeables.cards,1,-1 do if G.consumeables.cards[i].ability.set=='Planet' then G.consumeables.cards[i]:remove() end end
@@ -224,7 +233,7 @@ for k in ([[j_ramen j_green_joker j_runner j_trousers j_ride_the_bus j_misprint 
  j_clever j_devious j_crafty j_stuntman j_swashbuckler j_flash j_red_card j_erosion j_constellation j_campfire j_juggler j_drunkard j_troubadour
  j_merry_andy j_burglar j_turtle_bean j_space j_lucky_cat j_fortune_teller j_satellite j_cloud_9 j_business j_reserved_parking j_golden
  j_rocket j_to_the_moon j_burnt j_rough_gem j_throwback j_obelisk j_madness j_vampire j_hologram j_steel_joker j_stone j_drivers_license j_hit_the_road
- j_glass j_lucky_cat j_castle]]):gmatch('%S+') do POOL[#POOL+1]=k end
+ j_glass j_lucky_cat j_castle j_midas_mask]]):gmatch('%S+') do POOL[#POOL+1]=k end
 local MODS={'m_steel','m_glass','m_mult','m_bonus','m_wild','m_lucky'} -- the plan does not count on the money of gold cards
 -- s with some jokers and enhanced cards, all drawn from the number z
 local function armed(s,z)
@@ -298,6 +307,7 @@ local function wrong(what,name,line,at,cx)
     end
 end
 local n,played,resumed=0,0,0
+local exchanged={0,0} -- plans that exchange the last boss, and lines that have met another one
 while os.clock()-t0<LIMIT do
     n=n+1
     local way=n%2==0 and fights or shops
@@ -321,19 +331,25 @@ while os.clock()-t0<LIMIT do
     end) end
     local name=('%s %s stake %d, $%d after %d blinds,%s'):format(seed,deck,stake,cash,from,way.fights and ' fights,' or '')
     O.forget();O.relieve() -- the same plans whatever was planned before
+    O.tending=math.floor(n/4)%2==0 -- four of eight plans spend spare hands on the growth of jokers
     O.tune{pages=({4,6,8,12})[n%4+1],shop=({3,4,5})[n%3+1],cash=({0.3,0.5,1})[n%3+1]}
     local turns=(used.v_hieroglyph or used.v_petroglyph) and O.turns(s) or {}
     local keep={}
-    local beam,cx=O.plan(s,{width=3,noise=n%2==0 and 0.8 or nil,seed=n,need=0.97,turn=turns[z%math.max(1,#turns)+1],keep=keep})
+    local ways=O.ways(s)
+    local tags=ways[z%math.max(1,#ways)+1]
+    if tags then name=name..' leaves '..tags.key..' for '..tags.boss..',' end
+    local beam,cx={},nil
+    if tags or not env('WAYS') then beam,cx=O.plan(s,{width=3,noise=n%2==0 and 0.8 or nil,seed=n,need=0.97,turn=turns[z%math.max(1,#turns)+1],keep=keep,way=tags}) end
+    if tags then exchanged[1]=exchanged[1]+1 end
     -- Every other plan of a kind is taken up again in the middle with other dice, as O.improve does it: the kept states must
     -- not have been changed by the first pass, and a voucher that turns the ante back can now come in another shop.
-    if n%4>1 and #keep>2 and not env('WHOLE') then
+    if beam[1] and n%4>1 and #keep>2 and not env('WHOLE') then
         local at=2+z*7%(#keep-1)
         local turn=turns[(z+1)%math.max(1,#turns)+1]
         if turn then at=math.max(1,math.min(at,turn-1,turns[z%#turns+1]-1)) end
         local head={}
         for i=1,at-1 do head[i]=keep[i] end
-        beam,cx=O.plan(s,{width=3,noise=0.6,seed=n+5000,need=0.97,turn=turn,keep=head,from=at>1 and {at=at,beam=keep[at],keep=keep} or nil})
+        beam,cx=O.plan(s,{width=3,noise=0.6,seed=n+5000,need=0.97,turn=turn,way=tags,keep=head,from=at>1 and {at=at,beam=keep[at],keep=keep} or nil})
         name=name..' taken up at '..at..','
         resumed=resumed+1
     end
@@ -359,6 +375,7 @@ while os.clock()-t0<LIMIT do
             end
             if why then wrong(why,name,line,at,cx) end
             if why or over then break end
+            if tags and x.blind==#cx.blinds and h.state().GAME.round_resets.blind_choices.Boss~='bl_final_vessel' then exchanged[2]=exchanged[2]+1 end
             if x.blind==#cx.blinds then break end -- the run is won
             for _,l in ipairs(compare(x.plan,h.state(),s,owing,not x.note,way.fights and cx,h.real)) do bad=true;wrong(l,name,line,at,cx) end
             if bad then break end
@@ -367,6 +384,7 @@ while os.clock()-t0<LIMIT do
     if ONLY then break end
 end
 print(('lines: %d plans (%d taken up again), %d lines, %d steps and %d blinds on the real rules, %d of them with the planned hands; %d differences'):format(n,resumed,lines,steps,blinds,played,total))
+if exchanged[1]>0 then print(('last boss exchanged: %d plans, %d lines have met another one'):format(unpack(exchanged))) end
 print(('Blue Seals: %d blinds with %d planets, %d won in the way that keeps the cards'):format(unpack(grains)))
 if next(used) then local t={};for k,v in pairs(used) do t[#t+1]=k..' '..v end;table.sort(t);print('used: '..table.concat(t,', ')) end
 assert(lines>0 and (ONLY or steps>20 and (played>0 or env('KIND')=='shops')),'too few steps were checked')
